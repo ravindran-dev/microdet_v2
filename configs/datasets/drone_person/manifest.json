@@ -1,0 +1,29 @@
+{
+  "seed": 42,
+  "ratios": [
+    0.7,
+    0.15,
+    0.15
+  ],
+  "hamming": 10,
+  "group_regex": "-(\\d{4})\\d\\.",
+  "source_sha256": "9b3c2d76c548ca1f31b2c992b39791af953387d77db38cf502d2dec5bb16e719",
+  "groups": 92,
+  "splits": {
+    "train": {
+      "images": 934,
+      "annotations": 3232,
+      "sha256": "d1bdbf1440e9ba5ebbe4d2b2b3af4d197981d894dd28c4fe4112dfd7b56b7099"
+    },
+    "val": {
+      "images": 204,
+      "annotations": 610,
+      "sha256": "fa27d0014550cb095cbb4a8fbef97ef2b42fd67acfb365dfe0e90e8e65865456"
+    },
+    "test": {
+      "images": 203,
+      "annotations": 707,
+      "sha256": "73de9a7074945639fbb546f534cc5fad3c5e430af89d2969e02c272e80a944ac"
+    }
+  }
+}

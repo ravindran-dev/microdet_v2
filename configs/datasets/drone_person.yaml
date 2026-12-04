@@ -1,0 +1,9 @@
+# Aerial person data shipped with the repository, split by microdet.data.tools.split_coco
+# (exact + perceptual-hash duplicates and blocks of 10 consecutive frames stay together).
+# Regenerate: microdet dataset split data=src/data/dataset/result.json images=src/data/dataset \
+#   output=configs/datasets/drone_person group-regex='-(\d{4})\d\.'
+path: ../..
+train: {images: src/data/dataset, annotations: configs/datasets/drone_person/train.json}
+val:   {images: src/data/dataset, annotations: configs/datasets/drone_person/val.json}
+test:  {images: src/data/dataset, annotations: configs/datasets/drone_person/test.json}
+names: [person]

@@ -1,58 +1,61 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "microdet"
-version = "0.1.0"
-
-description = "Object detection model for drone"
-
-
+dynamic = ["version"]
+description = "Lightweight anchor-free object detection framework"
 readme = "README.md"
-
 license = "GPL-3.0-or-later"
-
-requires-python = ">=3.13"
-keywords = []
-
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
 authors = [
     { name = "akileshas", email = "akileshas.ai@gmail.com" },
     { name = "Ravindran S", email = "ravindrans.dev@gmail.com" },
 ]
-
 dependencies = [
-    "torch",
-    "torchvision",
-    "numpy",
-    "opencv-python",
-    "pycocotools",
-    "tqdm",
-    "scipy",
-    "tensorboard",
-    "albumentations",
-    "pandas",
-    "matplotlib",
+    "numpy>=1.26",
+    "torch>=2.4",
+    "torchvision>=0.19",
+    "opencv-python-headless>=4.9",
+    "pyyaml>=6",
 ]
 
 [project.optional-dependencies]
-dev = [
-    "polars",
-    "pyyaml>=5.3.1",
-    "torch>=1.8.0,!=2.4.0; sys_platform == 'win32'",
-]
+train = ["pycocotools>=2.0.8"]
+onnx = ["onnx>=1.16", "onnxruntime>=1.18", "onnxscript>=0.1"]
+web = ["fastapi>=0.110", "uvicorn>=0.29", "python-multipart>=0.0.9"]
+dev = ["microdet[train,onnx,web]", "pytest>=8", "ruff>=0.5", "httpx>=0.27", "build>=1"]
+
+[project.scripts]
+microdet = "microdet.cli.main:main"
 
 [project.urls]
-Repository = "https://github.com/akileshas/microdet"
-Issues = "https://github.com/akileshas/microdet/issues"
+Repository = "https://github.com/ravindran-dev/microdet_v2"
+Issues = "https://github.com/ravindran-dev/microdet_v2/issues"
 
+[tool.setuptools.dynamic]
+version = { attr = "microdet.__version__" }
 
 [tool.setuptools.packages.find]
-include = ["tmp*"]
-exclude = [
-    "m_env*",
-    "venv*",
-    ".venv*",
-    "build*",
-    "dist*",
-]
+where = ["src"]
+include = ["microdet*"]
+
+[tool.setuptools.package-data]
+microdet = ["server/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+include = ["src/microdet/**/*.py", "tests/**/*.py", "pyproject.toml"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B905"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.File", "fastapi.Form"]

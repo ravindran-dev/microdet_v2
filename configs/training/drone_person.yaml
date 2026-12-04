@@ -1,0 +1,9 @@
+# microdet train config=configs/training/drone_person.yaml
+data: configs/datasets/drone_person.yaml
+model: microdet-n
+epochs: 120
+imgsz: 640
+batch: 16
+workers: 6
+val_interval: 5
+output: runs/v2/microdet-n-person

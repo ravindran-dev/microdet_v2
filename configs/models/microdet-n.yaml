@@ -1,0 +1,5 @@
+# Any ModelConfig field may be overridden on top of a built-in base.
+base: microdet-n
+name: microdet-n
+input_size: [640, 640]
+reg_max: 16
