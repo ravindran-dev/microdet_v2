@@ -340,6 +340,17 @@ def cmd_dataset(args, out):
     return out.result(tools.voc_to_coco(args.images, args.labels, args.output))
 
 
+def cmd_tui(args, out):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ConfigError("tui needs an interactive terminal; use the other commands in scripts")
+    try:
+        from ..tui.app import run
+    except ImportError as exc:
+        raise ConfigError(f'The TUI needs: pip install "microdet[tui]" (missing {exc.name})') from exc
+    values = {k: {"model": args.model} for k in ("predict", "validate", "benchmark", "export")} if args.model else None
+    return run(values)
+
+
 def cmd_studio(args, out):
     from ..server.app import serve
 
@@ -437,6 +448,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ratios", default="0.7,0.15,0.15")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--hamming", type=int, default=10)
+
+    p = add("tui", cmd_tui, "interactive terminal workspace")
+    p.add_argument("--model", help="prefill the model path")
 
     p = add("studio", cmd_studio, "local web interface for image detection")
     p.add_argument("--model", action="append", default=[], help="weights file to serve (repeatable)")
