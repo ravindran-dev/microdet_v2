@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Empty, ErrorPanel, Field, Panel } from "../components.tsx";
+import { Empty, ErrorPanel, Field, PageHeader, Panel } from "../components.tsx";
 import { request } from "../lib/api.ts";
 import { useStudio } from "../state.ts";
 import { JobRunner } from "./jobs.tsx";
@@ -36,6 +36,7 @@ export function Datasets() {
   const max = Math.max(1, ...(summary?.histogram.map((h) => h.count) ?? []));
   return (
     <>
+      <PageHeader title="Datasets" about="Inspect, validate and split local datasets." />
       <Panel title="Inspect a dataset">
         <form className="bar" onSubmit={(e) => { e.preventDefault(); setIndex(0); setQuery({ path, split: "train" }); }}>
           <input aria-label="Dataset YAML inside the workspace" placeholder="configs/datasets/drone_person.yaml" value={path} onChange={(e) => setPath(e.target.value)} required />

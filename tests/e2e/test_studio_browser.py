@@ -32,6 +32,10 @@ def site(tmp_path_factory):
     checkpoint.atomic_save(checkpoint.pack(model, ["square", "disc"]), root / "demo.pt")
     (root / "nested").mkdir()
     checkpoint.atomic_save(checkpoint.pack(model, ["square", "disc"]), root / "nested/deep.pt")
+    pytest.importorskip("onnxruntime")
+    from microdet.export import export_onnx
+
+    export_onnx(model, ["square", "disc"], root / "demo.onnx")
     cv2.imwrite(str(root / "photo.png"), np.random.default_rng(0).integers(0, 255, (240, 400, 3), np.uint8))
     writer = cv2.VideoWriter(str(root / "clip.webm"), cv2.VideoWriter_fourcc(*"VP80"), 10, (160, 120))
     for i in range(20):
@@ -101,7 +105,7 @@ def test_first_run_to_export(site, tmp_path):
         expect(page.get_by_role("alert")).to_contain_text("could not be decoded")
         chooser.set_input_files(root / "photo.png")
         expect(page.get_by_text("photo.png (400×240)")).to_be_visible()
-        page.get_by_role("button", name="Run", exact=True).click()
+        page.get_by_role("button", name="Run detection").click()
         expect(page.get_by_text("Detection complete.")).to_be_visible(timeout=30000)
         rows = page.get_by_role("region", name="Detections").locator("tbody tr")
         total = rows.count()
@@ -243,5 +247,56 @@ def test_tool_pages_and_responsive_widths(site):
         unnamed = page.evaluate("""[...document.querySelectorAll('input,select,button')].filter(e =>
             !(e.labels?.length || e.getAttribute('aria-label') || e.textContent.trim())).map(e => e.outerHTML)""")
         assert not unnamed, unnamed
+        assert not problems, problems
+        browser.close()
+
+
+def test_browser_local_inference_matches_the_server(site, tmp_path):
+    """Same model and image: ONNX Runtime Web in the browser vs PyTorch on the server, with no upload."""
+    url, root = site
+    expect = sync_api.expect
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page(viewport={"width": 1280, "height": 900}, accept_downloads=True)
+        problems = watch(page)
+        ensure_model(page, url)
+        page.get_by_role("link", name="Detect").click()
+        page.locator("#image-input").set_input_files(root / "photo.png")
+
+        def run(name):
+            page.get_by_role("button", name="Run detection").click()
+            expect(page.get_by_text("Detection complete.")).to_be_visible(timeout=60000)
+            page.get_by_label("Confidence:").first.fill("0.05")
+            with page.expect_download() as download:
+                page.get_by_role("button", name="JSON", exact=True).click()
+            download.value.save_as(tmp_path / f"{name}.json")
+            return json.loads((tmp_path / f"{name}.json").read_text())
+
+        server = run("server")
+        page.get_by_role("button", name="This browser").click()
+        page.locator("#browser-model-input").set_input_files([root / "demo.onnx", root / "demo.json"])
+        expect(page.get_by_text("matches manifest")).to_be_visible(timeout=60000)
+        uploads = []
+        page.on("request", lambda r: "/api/v1/predict" in r.url and uploads.append(r))
+        local = run("browser")
+        assert not uploads, "browser-local inference must not upload the image"
+        assert local["backend"] == "onnxruntime-web" and local["device"] in ("webgpu", "wasm")
+        assert local["original_shape"] == server["original_shape"] == [240, 400]
+
+        def key(d):
+            return (d["class_id"], *(round(v) for v in d["xyxy_original_pixels"]), -d["score"])
+
+        a, b = sorted(server["detections"], key=key), sorted(local["detections"], key=key)
+        assert len(a) == len(b) > 10
+        for x, y in zip(a, b):
+            assert x["class_id"] == y["class_id"]
+            assert abs(x["score"] - y["score"]) < 1e-4
+            assert max(abs(u - v) for u, v in zip(x["xyxy_original_pixels"], y["xyxy_original_pixels"])) < 0.05
+
+        # A model whose checksum does not match its manifest is refused.
+        bad = tmp_path / "demo.json"
+        bad.write_text(json.dumps({**json.loads((root / "demo.json").read_text()), "sha256": "0" * 64}))
+        page.locator("#browser-model-input").set_input_files([root / "demo.onnx", bad])
+        expect(page.get_by_role("alert")).to_contain_text("does not match the checksum")
         assert not problems, problems
         browser.close()

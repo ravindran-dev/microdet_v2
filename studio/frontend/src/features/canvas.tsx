@@ -1,4 +1,4 @@
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { fitView, hitTest, type View, zoomAt } from "../lib/export.ts";
 import type { Detection } from "../lib/types.ts";
 
@@ -39,8 +39,8 @@ export function drawDetections(ctx: CanvasRenderingContext2D, list: Detection[],
 
 export type Mode = "original" | "annotated" | "compare";
 
-export function ImageCanvas({ bitmap, detections, mode, split, style, onSelect }: {
-  bitmap: ImageBitmap; detections: Detection[]; mode: Mode; split: number; style: Style; onSelect: (i: number) => void;
+export function ImageCanvas({ bitmap, detections, mode, split, style, onSelect, children }: {
+  bitmap: ImageBitmap; detections: Detection[]; mode: Mode; split: number; style: Style; onSelect: (i: number) => void; children?: ReactNode;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -118,11 +118,12 @@ export function ImageCanvas({ bitmap, detections, mode, split, style, onSelect }
           };
           if (moves[e.key]) { e.preventDefault(); moves[e.key](); }
         }} />
-      <div className="bar">
+      <div className="viewer-bar">
         <button type="button" onClick={fit}>Fit</button>
         <button type="button" aria-label="Zoom out" onClick={() => zoom(0.8)}>−</button>
         <button type="button" aria-label="Zoom in" onClick={() => zoom(1.25)}>+</button>
         <span className="muted mono">{Math.round(view.scale * 100)}%</span>
+        {children}
       </div>
     </>
   );

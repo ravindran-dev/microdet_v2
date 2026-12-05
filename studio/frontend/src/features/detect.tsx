@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PageHeader } from "../components.tsx";
 import { useStudio } from "../state.ts";
 import { Camera, Video } from "./media.tsx";
 import { ImageDetect } from "./image.tsx";
@@ -17,9 +18,12 @@ export function Detect() {
   const choose = (m: typeof MODES[number]) => { setMode(m); navigate(`/detect?mode=${m}`); };
   return (
     <>
-      <div className="tabs" role="tablist" aria-label="Detection input">
-        {MODES.map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => choose(m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}
-      </div>
+      <PageHeader title="Detect">
+        <div className="segmented" role="tablist" aria-label="Detection input">
+          {MODES.map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => choose(m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}
+        </div>
+        <span className="spacer" />
+      </PageHeader>
       <div hidden={mode !== "image"}><ImageDetect /></div>
       {/* Video and camera unmount when hidden so playback and capture stop. */}
       {path === "/detect" && mode === "video" && <Video />}

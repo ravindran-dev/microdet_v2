@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Badge, Copyable, DataTable, Empty, ErrorPanel, Field, LineChart, Panel } from "../components.tsx";
+import { Badge, Copyable, DataTable, Empty, ErrorPanel, Field, LineChart, PageHeader, Panel } from "../components.tsx";
 import { api, downloadFrom, save } from "../lib/api.ts";
 import { parseEpochs, toCsv } from "../lib/export.ts";
 import type { Job, Tool } from "../lib/types.ts";
@@ -94,24 +94,31 @@ export function JobRunner({ type, prefill = {}, onDone }: { type: string; prefil
 const useModelFile = () => ({ model: useStudio().model?.file ?? "" });
 
 export const Train = () => (
-  <Panel title="Training job">
-    <p className="muted">Cancelling stops the process. Resume with <code>&lt;run&gt;/weights/last.ckpt</code>, which holds the last finished epoch.</p>
-    <JobRunner type="train" />
-  </Panel>
+  <>
+    <PageHeader title="Train" about="Train a model on a local COCO dataset." />
+    <Panel title="Training job">
+      <p className="muted">Cancelling stops the process. Resume with <code>&lt;run&gt;/weights/last.ckpt</code>, which holds the last finished epoch.</p>
+      <JobRunner type="train" />
+    </Panel>
+  </>
 );
 export const Validate = () => (
   <>
+    <PageHeader title="Validate" about="Measure accuracy on held-out data." />
     <Panel title="Validation job">
-      <p className="muted">Use held-out data. COCO AP summarises all confidence levels; precision, recall and F1 describe one threshold only.</p>
+      <p className="muted">COCO AP summarises all confidence levels; precision, recall and F1 describe one threshold only.</p>
       <JobRunner type="validate" prefill={useModelFile()} />
     </Panel>
   </>
 );
 export const ExportPage = () => (
-  <Panel title="Export to ONNX">
-    <p className="muted">FP32 ONNX with a fixed input size. The artifact is kept only as passing when outputs match PyTorch; a manifest records the measured error. Other formats are not implemented.</p>
-    <JobRunner type="export" prefill={useModelFile()} />
-  </Panel>
+  <>
+    <PageHeader title="Export" about="Convert a model to ONNX and check it against PyTorch." />
+    <Panel title="Export to ONNX">
+      <p className="muted">ONNX with a fixed input size. FP32 is kept only if it matches PyTorch. FP16 and INT8 are derived from it and rejected if validation mAP50-95 drops by more than the limit; INT8 needs a dataset file for calibration (train split) and the check (val split). On CPU, ONNX Runtime ran neither faster than FP32 here: they mainly save size. Other formats are not implemented.</p>
+      <JobRunner type="export" prefill={useModelFile()} />
+    </Panel>
+  </>
 );
 
 interface Run { id: string; result: any }
@@ -133,6 +140,7 @@ export function Benchmarks() {
   const columns = ["run", "backend", "device", "precision", "input", "runs", "e2e p50 ms", "e2e p95 ms", "forward p50 ms", "images/s", "params", "file bytes", "peak VRAM MB", "comparable with newest"];
   return (
     <>
+      <PageHeader title="Benchmarks" about="Measure latency on this machine." />
       <Panel title="Run a benchmark"><JobRunner type="benchmark" prefill={useModelFile()} onDone={() => collect().catch(() => {})} /></Panel>
       <Panel title="Measured runs" actions={<button type="button" disabled={!rows.length} onClick={() => save("benchmarks.csv", new Blob([toCsv([columns, ...rows])], { type: "text/csv" }))}>Export CSV</button>}>
         {rows.length === 0 ? <Empty>No completed benchmark in this server session.</Empty> : (

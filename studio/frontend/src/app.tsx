@@ -1,9 +1,11 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import tokens from "../../../src/microdet/tokens.json";
 import { api, ApiError, tokenStore } from "./lib/api.ts";
-import type { Model, Overview } from "./lib/types.ts";
-import { ErrorPanel, Field } from "./components.tsx";
-import { StudioContext } from "./state.ts";
+import type { Job, Model, Overview } from "./lib/types.ts";
+import { Icon, Logo } from "./icons.tsx";
+import { ErrorPanel, Field, PageHeader } from "./components.tsx";
+import { type Runtime, StudioContext } from "./state.ts";
+import { useBrowserRuntime } from "./lib/browser.ts";
 import { Detect } from "./features/detect.tsx";
 import { Datasets } from "./features/datasets.tsx";
 import { Benchmarks, ExportPage, Train, Validate } from "./features/jobs.tsx";
@@ -12,9 +14,9 @@ import { Home } from "./features/overview.tsx";
 import { Docs, Settings } from "./features/settings.tsx";
 
 const NAV: [string, string, string][] = [
-  ["/", "Overview", "⌂"], ["/detect", "Detect", "▣"], ["/models", "Models", "◆"], ["/datasets", "Datasets", "▤"],
-  ["/train", "Train", "↻"], ["/validate", "Validate", "✓"], ["/benchmarks", "Benchmarks", "◔"],
-  ["/export", "Export", "⇥"], ["/settings", "Settings", "⚙"], ["/docs", "Docs", "?"],
+  ["/", "Overview", "home"], ["/detect", "Detect", "detect"], ["/models", "Models", "models"], ["/datasets", "Datasets", "datasets"],
+  ["/train", "Train", "train"], ["/validate", "Validate", "validate"], ["/benchmarks", "Benchmarks", "benchmark"],
+  ["/export", "Export", "export"], ["/settings", "Settings", "settings"], ["/docs", "Docs", "docs"],
 ];
 // Pages stay mounted once visited, so unfinished forms and loaded media survive navigation.
 const PAGES: Record<string, () => ReactNode> = {
@@ -42,6 +44,10 @@ export function App() {
   const [needsToken, setNeedsToken] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [runtime, setRuntime] = useState<Runtime>(() => (localStorage.getItem("microdet-runtime") === "browser" ? "browser" : "server"));
+  const browser = useBrowserRuntime();
+  useEffect(() => { localStorage.setItem("microdet-runtime", runtime); }, [runtime]);
 
   const navigate = useCallback((to: string) => {
     if (to !== location.pathname + location.search) history.pushState(null, "", to);
@@ -80,42 +86,60 @@ export function App() {
     return () => media.removeEventListener("change", change);
   }, [theme]);
 
+  useEffect(() => {
+    if (!overview?.tools) return;
+    const poll = () => api.jobs().then(setJobs).catch(() => {});
+    poll();
+    const timer = setInterval(poll, 4000);
+    return () => clearInterval(timer);
+  }, [overview?.tools, path]);
+
   const model = models.find((m) => m.id === modelId);
+  const active = jobs.filter((j) => ["queued", "running", "cancelling"].includes(j.status)).length;
   const title = NAV.find((n) => n[0] === path)?.[1] ?? "Not found";
   useEffect(() => { document.title = `${title} · MicroDet Studio`; }, [title]);
 
   return (
-    <StudioContext.Provider value={{ overview, models, model, setModelId, refresh, navigate, path, theme, setTheme }}>
+    <StudioContext.Provider value={{ overview, models, model, setModelId, refresh, navigate, path, theme, setTheme, jobs, runtime, setRuntime }}>
       <div className={`shell${collapsed ? " collapsed" : ""}${drawer ? " drawer" : ""}`}>
         <a className="skip" href="#main">Skip to content</a>
         <header>
-          <button type="button" className="menu" aria-label="Toggle navigation" aria-expanded={drawer || !collapsed}
-            onClick={() => (matchMedia("(max-width: 640px)").matches ? setDrawer(!drawer) : setCollapsed(!collapsed))}>☰</button>
-          <strong className="mark">MICRODET STUDIO</strong>
-          <span className="badge">{overview?.mode ?? "not connected"}</span>
-          <label className="top-model">Model
-            <select value={modelId} onChange={(e) => setModelId(e.target.value)}>
-              {models.length === 0 && <option value="">none loaded</option>}
-              {models.map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
-            </select>
-          </label>
-          <span className="badge mono">{model ? `${model.backend} · ${model.device} · ${model.precision}` : "device: unavailable"}</span>
+          <button type="button" className="icon-button" aria-label="Toggle navigation" aria-expanded={drawer || !collapsed}
+            onClick={() => (matchMedia("(max-width: 640px)").matches ? setDrawer(!drawer) : setCollapsed(!collapsed))}><Icon name="menu" /></button>
+          <a className="brand" href="/" aria-label="MicroDet Studio home" onClick={(e) => { e.preventDefault(); navigate("/"); }}>
+            <Logo /><span>MICRODET STUDIO</span>
+          </a>
+          <span className="divider" />
+          <span className="pill mode">{runtime === "browser" ? "browser-local" : overview?.mode ?? "not connected"}</span>
+          {runtime === "browser" ? (
+            <span className="top-model">Model <span className="mono">{browser.model?.file ?? "none loaded"}</span></span>
+          ) : (
+            <label className="top-model">Model
+              <select value={modelId} onChange={(e) => setModelId(e.target.value)}>
+                {models.length === 0 && <option value="">none loaded</option>}
+                {models.map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
+              </select>
+            </label>
+          )}
+          <span className="pill runtime">{runtime === "browser"
+            ? browser.status === "ready" && browser.model ? `onnxruntime-web · ${browser.model.device} · ${browser.model.precision}` : "browser: not initialised"
+            : model ? `${model.backend} · ${model.device} · ${model.precision}` : "device: unavailable"}</span>
           <span className="spacer" />
-          <button type="button" aria-label="Help" onClick={() => navigate("/docs")}>?</button>
-          <button type="button" onClick={() => setTheme(theme === "system" ? "light" : theme === "light" ? "dark" : "system")}>
-            Theme: {theme}
+          <button type="button" className="icon-button help" aria-label="Help" onClick={() => navigate("/docs")}><Icon name="help" /></button>
+          <button type="button" className="theme" aria-label={`Theme: ${theme}`} onClick={() => setTheme(theme === "system" ? "light" : theme === "light" ? "dark" : "system")}>
+            <Icon name="theme" /><span>Theme: {theme}</span>
           </button>
         </header>
         <nav aria-label="Main">
           {NAV.map(([to, label, icon]) => (
-            <a key={to} href={to} title={label} aria-current={path === to ? "page" : undefined}
+            <a key={to} href={to} title={label} className={to === "/settings" ? "group" : undefined} aria-current={path === to ? "page" : undefined}
               onClick={(e) => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); navigate(to); }}>
-              <span aria-hidden="true">{icon}</span><span className="label">{label}</span>
+              <Icon name={icon} /><span className="label">{label}</span>
             </a>
           ))}
         </nav>
         <main id="main">
-          <h1>{title}</h1>
+          {(needsToken || !PAGES[path]) && <PageHeader title={title} />}
           {error && <ErrorPanel message={error} retry={refresh} />}
           {needsToken ? (
             <form className="panel" onSubmit={(e) => { e.preventDefault(); refresh(); }}>
@@ -131,8 +155,9 @@ export function App() {
             ))
           )}
         </main>
-        <footer role="status">
-          {overview ? `MicroDet ${overview.version} · torch ${overview.torch} · ${overview.gpu ?? "no GPU detected"} · ${models.length} model(s) loaded` : "Connecting…"}
+        <footer>
+          <span role="status">{overview ? `MicroDet ${overview.version} · torch ${overview.torch} · ${overview.gpu ?? "no GPU detected"} · ${models.length} model(s) loaded` : "Connecting…"}</span>
+          {overview?.tools && <span className="active-jobs">{active} active job{active === 1 ? "" : "s"}</span>}
         </footer>
       </div>
     </StudioContext.Provider>

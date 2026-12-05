@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copyable, Empty, ErrorPanel, Field, Metric, Slider } from "../components.tsx";
-import { api, save } from "../lib/api.ts";
+import { save } from "../lib/api.ts";
+import { useBrowserRuntime } from "../lib/browser.ts";
+import { detect } from "../lib/runtime.ts";
+import { RuntimePicker } from "./runtime.tsx";
 import { area, detectionRows, filterDetections, quote, toCsv } from "../lib/export.ts";
 import type { Prediction } from "../lib/types.ts";
+import { Icon } from "../icons.tsx";
 import { useStudio } from "../state.ts";
 import { classColor, drawDetections, ImageCanvas, type Mode } from "./canvas.tsx";
 
@@ -11,7 +15,13 @@ const MAX_BYTES = 15 * 1024 * 1024;
 type Sort = "score" | "class" | "area";
 
 export function ImageDetect() {
-  const { model, models, navigate } = useStudio();
+  const { model: serverModel, runtime } = useStudio();
+  const browser = useBrowserRuntime();
+  const b = browser.status === "ready" ? browser.model : null;
+  // The model that will run, whichever runtime holds it.
+  const model = runtime === "browser"
+    ? b && { id: b.id, file: b.file, names: b.names, fixed_input: true, input_shape: b.inputShape, warnings: [] as string[] }
+    : serverModel;
   const [file, setFile] = useState<File | null>(null);
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
   const [result, setResult] = useState<Prediction | null>(null);
@@ -33,7 +43,7 @@ export function ImageDetect() {
   const abort = useRef<AbortController | null>(null);
 
   const stale = () => { setResult(null); setState("idle"); setSelected(-1); };
-  useEffect(() => { stale(); setHidden(new Set()); setImgsz(""); }, [model?.id]);
+  useEffect(() => { stale(); setHidden(new Set()); setImgsz(""); }, [model?.id, runtime]);
 
   async function open(next: File | undefined) {
     if (!next) return;
@@ -56,8 +66,8 @@ export function ImageDetect() {
     setState("running");
     setError("");
     try {
-      const body = await api.predict(file, file.name, {
-        model: model.id, conf: String(RUN_FLOOR), iou: String(iou), max_det: maxDet, imgsz, agnostic_nms: String(agnostic),
+      const body = await detect(runtime, model.id, file, file.name, {
+        conf: RUN_FLOOR, iou, maxDet: Number(maxDet) || 300, imgsz, agnostic,
       }, abort.current.signal);
       setResult(body);
       setSelected(-1);
@@ -96,47 +106,52 @@ export function ImageDetect() {
   const python = `from microdet import MicroDet\n\nmodel = MicroDet(${JSON.stringify(model?.file ?? "model.pt")})\nresults = model.predict(${JSON.stringify(file?.name ?? "image.jpg")}, conf=${conf.toFixed(2)}, iou=${iou.toFixed(2)})\nresults[0].save("output.jpg")`;
 
   return (
-    <div className="workspace">
-      <section className="panel">
-        <div className="bar">
-          <label className="button">Open file
-            <input className="sr" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" onChange={(e) => { open(e.target.files?.[0]); e.target.value = ""; }} />
-          </label>
-          <span className="mono muted">{file && bitmap ? `${file.name} (${bitmap.width}×${bitmap.height})` : "No file selected"}</span>
-          <span className="spacer" />
-          {file && <button type="button" onClick={() => { abort.current?.abort(); setFile(null); setBitmap(null); stale(); }}>Clear</button>}
-          {state === "running"
-            ? <button type="button" onClick={() => abort.current?.abort()}>Cancel</button>
-            : <button type="button" className="primary" disabled={!file || !model} onClick={run}>{state === "cancelled" ? "Retry" : "Run"}</button>}
-        </div>
-        <div className="drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); open(e.dataTransfer.files[0]); }}>
-          {bitmap
-            ? <ImageCanvas bitmap={bitmap} detections={detections} mode={result ? mode : "original"} split={split} style={style} onSelect={setSelected} />
-            : <Empty>Drop an image here, or use Open file. It is processed by this server and not saved.</Empty>}
-        </div>
-        <div className="bar">
-          <div className="tabs" role="tablist" aria-label="View">
-            {(["original", "annotated", "compare"] as Mode[]).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} disabled={!result} onClick={() => setMode(m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}
+    <div className="workspace detect">
+      <div className="viewer-column">
+        <section className="viewer-panel" aria-label="Image viewer">
+          <div className="toolbar">
+            <label className="button"><Icon name="open" />Open file
+              <input id="image-input" className="sr" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" onChange={(e) => { open(e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
+            <span className="mono muted filename">{file && bitmap ? `${file.name} (${bitmap.width}×${bitmap.height})` : "No file selected"}</span>
+            <span className="spacer" />
+            {file && <button type="button" onClick={() => { abort.current?.abort(); setFile(null); setBitmap(null); stale(); }}>Clear</button>}
+            {state === "running"
+              ? <button type="button" onClick={() => abort.current?.abort()}>Cancel</button>
+              : <button type="button" className="primary" disabled={!file || !model} onClick={run}><Icon name="play" />{state === "cancelled" ? "Retry" : "Run detection"}</button>}
           </div>
-          <label><input type="checkbox" checked={boxes} onChange={(e) => setBoxes(e.target.checked)} /> Boxes</label>
-          <label><input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /> Labels</label>
-          <label>Opacity <input type="range" min="0.2" max="1" step="0.05" value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} /></label>
-        </div>
-        {mode === "compare" && result && <Slider label="Compare divider" min={0} max={1} step={0.01} value={split} onChange={setSplit} />}
-        <p role="status" aria-live="polite" className="muted">
-          {{ idle: file ? "Ready." : "", running: "Running detection…", cancelled: "Cancelled. Source and settings are kept.", complete: "Detection complete." }[state]}
-        </p>
+          <div className="drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); open(e.dataTransfer.files[0]); }}>
+            {bitmap ? (
+              <ImageCanvas bitmap={bitmap} detections={detections} mode={result ? mode : "original"} split={split} style={style} onSelect={setSelected}>
+                <span className="divider" />
+                <div className="segmented" role="tablist" aria-label="View">
+                  {(["original", "annotated", "compare"] as Mode[]).map((m) => <button key={m} type="button" role="tab" aria-selected={mode === m} disabled={!result} onClick={() => setMode(m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}
+                </div>
+                <label><input type="checkbox" checked={boxes} onChange={(e) => setBoxes(e.target.checked)} /> Boxes</label>
+                <label><input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /> Labels</label>
+                <label>Opacity <input type="range" min="0.2" max="1" step="0.05" value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} /></label>
+                {mode === "compare" && result && <label>Divider <input type="range" min="0" max="1" step="0.01" value={split} onChange={(e) => setSplit(Number(e.target.value))} /></label>}
+              </ImageCanvas>
+            ) : (
+              <Empty icon="image"><p>Drop an image here, or use Open file.</p><small>{runtime === "browser" ? "It stays in this browser and is not uploaded." : "It is processed by this server and not saved."}</small></Empty>
+            )}
+          </div>
+        </section>
         {error && <ErrorPanel message={error} retry={file && model ? run : undefined} />}
-        <div className="bar">
-          <button type="button" disabled={!result} onClick={saveAnnotated}>Save annotated</button>
+        <div className="bar actions">
+          <button type="button" disabled={!result} onClick={saveAnnotated}><Icon name="download" />Save annotated</button>
           <button type="button" disabled={!result} onClick={() => save(`${stem}.json`, new Blob([JSON.stringify(exported(), null, 2)], { type: "application/json" }))}>JSON</button>
           <button type="button" disabled={!result} onClick={() => save(`${stem}.csv`, new Blob([toCsv(detectionRows(detections))], { type: "text/csv" }))}>CSV</button>
-          <button type="button" disabled={!result} onClick={() => navigator.clipboard.writeText(`${file?.name}: ${detections.length} detections at confidence ≥ ${conf.toFixed(2)} (${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}); model ${result?.model_id}`)}>Copy summary</button>
+          <button type="button" disabled={!result} onClick={() => navigator.clipboard.writeText(`${file?.name}: ${detections.length} detections at confidence ≥ ${conf.toFixed(2)} (${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}); model ${result?.model_id}`)}><Icon name="copy" />Copy summary</button>
+          <span className="spacer" />
+          <p role="status" aria-live="polite" className="muted">
+            {{ idle: file ? "Ready." : "", running: "Running detection…", cancelled: "Cancelled. Source and settings are kept.", complete: "Detection complete." }[state]}
+          </p>
         </div>
-      </section>
-      <aside className="panel" aria-label="Model, settings and results">
-        <h2>Model & settings</h2>
-        {models.length === 0 && <Empty>No model is loaded. <button type="button" onClick={() => navigate("/models")}>Load a local model</button></Empty>}
+      </div>
+      <aside className="panel inspector" aria-label="Model, settings and results">
+        <h2>Settings</h2>
+        <RuntimePicker />
         {model?.warnings.map((w) => <p key={w} className="warning">! {w}</p>)}
         <Slider label="Confidence" min={RUN_FLOOR} max={0.95} step={0.01} value={conf} onChange={setConf} />
         <Slider label="NMS IoU" min={0.1} max={0.9} step={0.01} value={iou} onChange={(v) => { setIou(v); stale(); }} />
@@ -146,7 +161,7 @@ export function ImageDetect() {
           </fieldset>
         )}
         <details><summary>Advanced options</summary>
-          <Field label="Input size" hint={model?.fixed_input ? "Fixed by this exported model." : `Blank uses ${model?.input_shape.join("×") ?? "the model default"}. Multiple of 32.`}>
+          <Field label="Input size" hint={model?.fixed_input ? "Fixed by the exported model." : `Blank uses ${model?.input_shape.join("×") ?? "the model default"}. Multiple of 32.`}>
             {(id) => <input id={id} type="number" step={32} min={32} max={2048} value={imgsz} disabled={model?.fixed_input} onChange={(e) => { setImgsz(e.target.value); stale(); }} />}
           </Field>
           <Field label="Max detections">{(id) => <input id={id} type="number" min={1} max={1000} value={maxDet} onChange={(e) => { setMaxDet(e.target.value); stale(); }} />}</Field>
@@ -156,14 +171,14 @@ export function ImageDetect() {
         <h2>Results</h2>
         {!result ? <p className="muted">Nothing has been run for these settings.</p> : (
           <>
-            <div className="metrics">
+            <div className="metrics pair">
               <Metric label="Detections" value={detections.length} />
-              <Metric label="Forward" value={`${result.timing_ms.forward} ms`} />
-              <Metric label="Postprocess" value={`${result.timing_ms.postprocess} ms`} />
+              <Metric label="Forward" value={`${result.timing_ms.forward.toFixed(2)} ms`} />
+              <Metric label="Postprocess" value={`${result.timing_ms.postprocess.toFixed(2)} ms`} />
               <Metric label="Runtime" value={`${result.backend} ${result.device}`} />
             </div>
             {detections.length === 0 && <Empty>No detections at this threshold. This does not prove the image contains no objects; the model only knows: {model?.names.join(", ")}.</Empty>}
-            <Field label="Sort by">{(id) => <select id={id} value={sort} onChange={(e) => setSort(e.target.value as Sort)}><option value="score">confidence</option><option value="class">class</option><option value="area">box area</option></select>}</Field>
+            <Field className="sort" label="Sort by">{(id) => <select id={id} value={sort} onChange={(e) => setSort(e.target.value as Sort)}><option value="score">confidence</option><option value="class">class</option><option value="area">box area</option></select>}</Field>
             <p className="muted">{Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(" · ")}</p>
             <div className="table-scroll" tabIndex={0} role="region" aria-label="Detections">
               <table>

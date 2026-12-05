@@ -1,5 +1,13 @@
 import { type ReactNode, useEffect, useId, useRef } from "react";
+import { Icon } from "./icons.tsx";
 import type { Table } from "./lib/types.ts";
+
+export const PageHeader = ({ title, about, children }: { title: string; about?: string; children?: ReactNode }) => (
+  <div className="page-head">
+    <div><h1>{title}</h1>{about && <p className="about">{about}</p>}</div>
+    {children}
+  </div>
+);
 
 export const Panel = ({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) => (
   <section className="panel">
@@ -8,7 +16,9 @@ export const Panel = ({ title, children, actions }: { title: string; children: R
   </section>
 );
 
-export const Empty = ({ children }: { children: ReactNode }) => <div className="empty">{children}</div>;
+export const Empty = ({ children, icon }: { children: ReactNode; icon?: string }) => (
+  <div className="empty">{icon && <Icon name={icon} size={22} />}<div>{children}</div></div>
+);
 export const ErrorPanel = ({ message, retry }: { message: string; retry?: () => void }) => (
   <div className="error-panel" role="alert">✘ {message} {retry && <button type="button" onClick={retry}>Retry</button>}</div>
 );
@@ -24,19 +34,20 @@ export const Metric = ({ label, value }: { label: string; value: ReactNode }) =>
   <div className="metric"><span>{label}</span><strong>{value ?? "unavailable"}</strong></div>
 );
 
-export function Field({ label, children, hint }: { label: string; children: (id: string) => ReactNode; hint?: string }) {
+export function Field({ label, children, hint, className = "" }: { label: string; children: (id: string) => ReactNode; hint?: string; className?: string }) {
   const id = useId();
-  return <div className="field"><label htmlFor={id}>{label}</label>{children(id)}{hint && <small>{hint}</small>}</div>;
+  return <div className={`field ${className}`}><label htmlFor={id}>{label}</label>{children(id)}{hint && <small>{hint}</small>}</div>;
 }
 
 export function Slider({ label, value, min, max, step, onChange }: {
   label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void;
 }) {
+  const id = useId();
   return (
-    <Field label={`${label}: ${value.toFixed(2)}`}>
-      {(id) => <input id={id} type="range" min={min} max={max} step={step} value={value}
-        onChange={(e) => onChange(Number(e.target.value))} />}
-    </Field>
+    <div className="field">
+      <label htmlFor={id} className="slider-label"><span>{label}: </span><span className="mono">{value.toFixed(2)}</span></label>
+      <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </div>
   );
 }
 
@@ -56,7 +67,7 @@ export function Copyable({ label, text }: { label: string; text: string }) {
   return (
     <div className="copyable">
       <div className="panel-head"><h3>{label}</h3>
-        <button type="button" onClick={() => navigator.clipboard.writeText(text)}>Copy</button></div>
+        <button type="button" onClick={() => navigator.clipboard.writeText(text)}><Icon name="copy" size={15} />Copy</button></div>
       <pre>{text}</pre>
     </div>
   );

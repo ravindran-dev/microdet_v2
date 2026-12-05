@@ -14,7 +14,6 @@ from textual.widgets import (
     ContentSwitcher,
     DataTable,
     Footer,
-    Header,
     Input,
     Label,
     ListItem,
@@ -24,6 +23,7 @@ from textual.widgets import (
     Static,
 )
 
+from .. import __version__
 from ..errors import ConfigError
 from ..forms import BY_KEY, PANELS, build_args, tables
 from ..jobs import FINISHED, SUCCEEDED, Job, command_line
@@ -31,6 +31,11 @@ from ..registry import cache_dir
 from . import settings
 
 TOKENS = json.loads(files("microdet").joinpath("tokens.json").read_text(encoding="utf-8"))
+
+
+def _variables(t):
+    """Token colours that Textual's own theme fields do not cover."""
+    return {"muted": t["muted"], "line": t["border"], "raised": t["raised"], "on-accent": t["onAccent"]}
 
 
 def _theme(name, mode):
@@ -41,18 +46,46 @@ def _theme(name, mode):
         accent=t["accent"],
         background=t["canvas"],
         surface=t["surface"],
-        panel=t["surface"],
+        panel=t["raised"],
         foreground=t["text"],
         success=t["success"],
         warning=t["warning"],
         error=t["error"],
         dark=mode == "dark",
+        variables={
+            **_variables(t),
+            "block-cursor-background": t["accent"],
+            "block-cursor-foreground": t["onAccent"],
+            "block-cursor-blurred-background": t["raised"],
+            "block-cursor-blurred-foreground": t["accent"],
+            "footer-background": t["surface"],
+            "scrollbar": t["border"],
+            "scrollbar-hover": t["muted"],
+            "scrollbar-active": t["accent"],
+            "scrollbar-background": t["surface"],
+            "scrollbar-background-hover": t["surface"],
+            "scrollbar-background-active": t["surface"],
+            "scrollbar-corner-color": t["surface"],
+            "footer-key-foreground": t["accent"],
+            "input-selection-background": f"{t['accent']} 35%",
+        },
     )
 
 
 # The same design tokens as Studio.
 DARK = _theme("microdet", "dark")
 LIGHT = _theme("microdet-light", "light")
+
+NAV_ICONS = {
+    "predict": "⌖",
+    "models": "▦",
+    "train": "↻",
+    "validate": "✓",
+    "benchmark": "◔",
+    "export": "⇥",
+    "doctor": "✚",
+    "settings": "≡",
+}
 
 STATUS = {
     "idle": "· ready",
@@ -129,28 +162,62 @@ class Confirm(ModalScreen[bool]):
 class MicroDetApp(App):
     TITLE = "MICRODET / TUI"
     CSS = """
+    Screen { background: $background; }
+    #topbar { height: 2; padding: 0 1; background: $surface; border-bottom: solid $line; }
+    #topbar Static { width: auto; margin-right: 2; }
+    #brand { text-style: bold; }
+    .pill { background: $raised; color: $muted; padding: 0 1; }
     #body { height: 1fr; }
-    #nav { width: 18; background: $surface; border-right: solid $panel-lighten-2; }
+    #nav { width: 20; background: $surface; border-right: solid $line; padding: 1 1; }
+    #nav > ListItem { background: transparent; color: $muted; padding: 0 1; margin-bottom: 1; }
+    #nav > ListItem.-highlight { background: $accent; color: $on-accent; text-style: bold; }
+    #nav > #nav-settings { height: 3; border-top: solid $line; padding-top: 1; }
+    #nav > #nav-settings.-highlight { background: $accent; }
     #workspace { width: 1fr; padding: 0 1; }
-    #inspector { width: 36; background: $surface; border-left: solid $panel-lighten-2; padding: 0 1; }
-    .title { text-style: bold; color: $primary; margin: 1 0 0 0; }
-    .about { color: $text-muted; margin-bottom: 1; }
+    #inspector { width: 38; padding: 0 1 0 0; }
+    .title { text-style: bold; margin: 1 0 0 0; }
+    .about { color: $muted; margin-bottom: 1; }
+    .card { height: auto; background: $surface; border: round $line; border-title-color: $foreground;
+            border-title-style: bold; padding: 0 1; }
+    .card:focus-within { border: round $accent; }
     .row { height: 1; margin-bottom: 1; }
-    .row Label { width: 24; }
+    .row Label { width: 24; color: $muted; }
     .row Input, .row Select { width: 1fr; }
-    ContentSwitcher { height: auto; max-height: 50%; }
+    Input.-textual-compact { background: $background; padding: 0 1; }
+    Select.-textual-compact > SelectCurrent { background: $background; }
+    ContentSwitcher { height: auto; max-height: 55%; }
     ContentSwitcher > VerticalScroll { height: auto; max-height: 100%; }
-    .buttons { height: 1; margin: 0 0 1 0; }
-    .buttons Button { margin-right: 2; }
-    #results { height: 1fr; border-top: solid $panel-lighten-2; }
-    #results DataTable { height: auto; max-height: 16; margin-bottom: 1; }
-    #log { height: 7; border-top: solid $panel-lighten-2; background: $surface; }
-    #dialog { width: 64; height: auto; background: $surface; border: thick $primary; padding: 1 2; }
+    .buttons { height: 1; margin: 1 0; }
+    .buttons Button { margin-right: 2; min-width: 12; background: $raised; color: $foreground; }
+    .buttons Button.-primary { background: $accent; color: $on-accent; text-style: bold; }
+    .buttons Button.-error { background: $error; color: $background; }
+    .buttons Button:focus { text-style: bold reverse; }
+    .buttons Button:disabled { color: $muted; background: $surface; }
+    #results-card { height: 1fr; }
+    #results { height: 1fr; }
+    #results DataTable { height: auto; max-height: 16; margin-bottom: 1; background: $surface; }
+    #empty { color: $muted; content-align: center middle; height: 3; }
+    .tiles { height: 4; margin-bottom: 1; }
+    .tile { width: 1fr; height: 4; border: round $line; background: $background; padding: 0 1; margin-right: 1; }
+    #log-card { height: 8; }
+    #log { height: 1fr; background: $surface; color: $muted; }
+    #inspector .card { margin-top: 1; }
+    #status.succeeded { color: $success; }
+    #status.failed { color: $error; }
+    #status.running, #status.queued { color: $accent; }
+    #status.cancelling, #status.cancelled, #status.interrupted { color: $warning; }
+    #dialog { width: 64; height: auto; background: $surface; border: round $accent; padding: 1 2; }
     ModalScreen { align: center middle; }
     .narrow #inspector { display: none; }
-    .tiny #nav { width: 13; }
+    .narrow #runtime { display: none; }
+    .tiny #nav { width: 15; padding: 1 0; }
+    .tiny #mode { display: none; }
     .tiny .row { height: 2; layout: vertical; margin-bottom: 0; }
     .tiny .row Label { width: 100%; height: 1; }
+    .short #log-card { display: none; }
+    .short #nav > ListItem { margin-bottom: 0; }
+    .short .buttons { margin: 0; }
+    .short .about { display: none; }
     """
     BINDINGS = [
         Binding("ctrl+r", "run", "Run", priority=True),
@@ -170,12 +237,19 @@ class MicroDetApp(App):
         self.job = None
         self.current = PANELS[0].key
 
+    def get_theme_variable_defaults(self):
+        return _variables(TOKENS["dark"])  # so built-in themes picked from the palette still resolve
+
     def compose(self) -> ComposeResult:
-        yield Header(show_clock=False)
+        with Horizontal(id="topbar"):
+            yield Static("[$accent]▣[/]  MICRODET / TUI", id="brand")
+            yield Static(f"local · v{__version__}", id="mode", classes="pill", markup=False)
+            yield Static("", id="model", classes="pill", markup=False)
+            yield Static("", id="runtime", classes="pill", markup=False)
         with Horizontal(id="body"):
             yield ListView(
-                *(ListItem(Label(p.title), id=f"nav-{p.key}") for p in PANELS),
-                ListItem(Label("Settings"), id="nav-settings"),
+                *(self._nav_item(p.key, p.title) for p in PANELS),
+                self._nav_item("settings", "Settings"),
                 id="nav",
             )
             with Vertical(id="workspace"):
@@ -184,11 +258,15 @@ class MicroDetApp(App):
                         yield self._form(panel)
                     yield VerticalScroll(
                         Label("Settings", classes="title"),
-                        Static(
-                            f"Form values are saved in {settings.settings_path()}\n"
-                            f"Downloaded models are cached in {cache_dir()}\n"
-                            "No images, thumbnails or results are stored by this interface.",
-                            markup=False,
+                        Static("Saved form values and the model cache.", classes="about"),
+                        self._card(
+                            "Storage",
+                            Static(
+                                f"Form values are saved in {settings.settings_path()}\n"
+                                f"Downloaded models are cached in {cache_dir()}\n"
+                                "No images, thumbnails or results are stored by this interface.",
+                                markup=False,
+                            ),
                         ),
                         Horizontal(
                             Button("Reset all settings", id="reset-settings", compact=True),
@@ -198,25 +276,39 @@ class MicroDetApp(App):
                         id="panel-settings",
                     )
                 with Horizontal(classes="buttons"):
-                    yield Button("Run", id="run", variant="primary", compact=True)
+                    yield Button("▶ Run", id="run", variant="primary", compact=True)
                     yield Button("Cancel", id="cancel", disabled=True, compact=True)
                     yield Button("Reset form", id="reset", compact=True)
-                yield VerticalScroll(id="results")
-                yield RichLog(id="log", max_lines=500, wrap=True, markup=False)
+                yield self._card(
+                    "Results",
+                    VerticalScroll(
+                        Static("Nothing has been run yet. Fill the form and press Ctrl+R.", id="empty"), id="results"
+                    ),
+                    id="results-card",
+                )
+                yield self._card(
+                    "Log", RichLog(id="log", max_lines=500, wrap=True, markup=False, min_width=20), id="log-card"
+                )
             with VerticalScroll(id="inspector"):
-                yield Label("Status", classes="title")
-                yield Static(STATUS["idle"], id="status", markup=False)
-                yield Label("CLI equivalent", classes="title")
-                yield Static("", id="command", markup=False)
-                yield Label("Timing", classes="title")
-                yield Static("not measured yet", id="timing", markup=False)
-                yield Label("Notes", classes="title")
-                yield Static("", id="notes", markup=False)
+                yield self._card("Status", Static(STATUS["idle"], id="status", markup=False))
+                yield self._card("CLI equivalent", Static("", id="command", markup=False))
+                yield self._card("Timing", Static("not measured yet", id="timing", markup=False))
+                yield self._card("Notes", Static("none", id="notes", markup=False))
         yield Footer()
+
+    @staticmethod
+    def _nav_item(key, title):
+        return ListItem(Label(f"{NAV_ICONS.get(key, '·')}  {title}"), id=f"nav-{key}")
+
+    @staticmethod
+    def _card(title, *children, **kwargs):
+        card = Vertical(*children, classes="card", **kwargs)
+        card.border_title = title
+        return card
 
     def _form(self, panel):
         saved = self.values.get(panel.key, {})
-        children = [Label(panel.title, classes="title"), Static(panel.about, classes="about")]
+        rows = []
         for f in panel.fields:
             value = str(saved.get(f.key, f.default))
             if f.choices:
@@ -229,7 +321,10 @@ class MicroDetApp(App):
                 )
             else:
                 widget = Input(value=value, placeholder=f.hint, compact=True, id=f"f-{panel.key}-{f.key}")
-            children.append(Horizontal(Label(f.label + (" *" if f.required else "")), widget, classes="row"))
+            rows.append(Horizontal(Label(f.label + (" *" if f.required else "")), widget, classes="row"))
+        children = [Label(panel.title, classes="title"), Static(panel.about, classes="about")]
+        if rows:
+            children.append(self._card("Inputs", *rows))
         return VerticalScroll(*children, id=f"panel-{panel.key}")
 
     def on_mount(self):
@@ -242,6 +337,7 @@ class MicroDetApp(App):
     def on_resize(self, event):
         self.set_class(event.size.width < 110, "narrow")
         self.set_class(event.size.width < 80, "tiny")
+        self.set_class(event.size.height < 36, "short")
 
     def form_values(self, key=None) -> dict:
         panel = BY_KEY.get(key or self.current)
@@ -263,8 +359,9 @@ class MicroDetApp(App):
             except ConfigError as exc:
                 text = f"({exc})"
         self.query_one("#command", Static).update(text)
-        model = values.get("model") or "no model selected"
-        self.sub_title = f"{model.rsplit('/', 1)[-1]} · device {values.get('device') or 'auto'}"
+        model = (values.get("model") or "").rsplit("/", 1)[-1]
+        self.query_one("#model", Static).update(f"model {model or 'none'}")
+        self.query_one("#runtime", Static).update(f"device {values.get('device') or 'auto'}")
         self.query_one("#run", Button).disabled = self.busy or self.current not in BY_KEY
         self.query_one("#reset", Button).disabled = self.current not in BY_KEY
 
@@ -330,7 +427,9 @@ class MicroDetApp(App):
         return self.job is not None and self.job.status not in FINISHED
 
     def _set_status(self, status, detail=""):
-        self.query_one("#status", Static).update(f"{STATUS[status]}{'  ' + detail if detail else ''}")
+        widget = self.query_one("#status", Static)
+        widget.update(f"{STATUS[status]}{'  ' + detail if detail else ''}")
+        widget.set_classes(status)
 
     def action_run(self):
         if self.busy:
@@ -351,7 +450,7 @@ class MicroDetApp(App):
         self.query_one("#run", Button).disabled = True
         self.query_one("#cancel", Button).disabled = False
         self.query_one("#results").remove_children()
-        self.query_one("#notes", Static).update("")
+        self.query_one("#notes", Static).update("none")
         self._log(f"$ {command_line(args)}")
         self._set_status("running", BY_KEY[key].title)
         self._execute(self.job, key)
@@ -370,6 +469,18 @@ class MicroDetApp(App):
         self.query_one("#cancel", Button).disabled = True
         results = self.query_one("#results")
         if job.status == SUCCEEDED or (job.result and job.exit_code == 5):
+            if key == "predict":
+                timing = job.result.get("mean_timing_ms") or {}
+                tiles = [("Detections", str(sum(job.result["counts"].values())))]
+                tiles += [
+                    (name.title(), f"{timing[name]:.1f} ms") for name in ("forward", "postprocess") if name in timing
+                ]
+                await results.mount(
+                    Horizontal(
+                        *(Static(f"[$muted]{label}[/]\n[b]{value}[/]", classes="tile") for label, value in tiles),
+                        classes="tiles",
+                    )
+                )
             for title, columns, rows in tables(key, job.result):
                 table = DataTable(zebra_stripes=True, cursor_type="row")
                 await results.mount(Label(title, classes="title"), table)

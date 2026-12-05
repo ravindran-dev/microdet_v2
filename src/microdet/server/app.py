@@ -128,7 +128,9 @@ def create_app(model_paths=(), device="auto", *, local=True, token=None, request
         response.headers["x-content-type-options"] = "nosniff"
         if not request.url.path.startswith("/api/docs"):
             response.headers["content-security-policy"] = (
-                "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
+                # wasm-unsafe-eval lets ONNX Runtime Web compile its WebAssembly; it does not allow eval().
+                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; "
+                "img-src 'self' blob: data:; media-src 'self' blob:; "
                 "style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'"
             )
         return response
@@ -367,7 +369,9 @@ def create_app(model_paths=(), device="auto", *, local=True, token=None, request
         path = (STATIC / "assets" / name).resolve()
         if path.parent != (STATIC / "assets").resolve() or not path.is_file():
             raise HTTPException(404, "Not found")
-        return FileResponse(path)
+        media = {".wasm": "application/wasm", ".mjs": "text/javascript", ".js": "text/javascript"}.get(path.suffix)
+        # Hashed file names never change content, so browsers may keep them.
+        return FileResponse(path, media_type=media, headers={"cache-control": "public, max-age=31536000, immutable"})
 
     @app.get("/{route}")
     def spa(route: str):

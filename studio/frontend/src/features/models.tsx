@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Dialog, Empty, ErrorPanel, Field, Panel } from "../components.tsx";
+import { Dialog, Empty, ErrorPanel, PageHeader, Panel } from "../components.tsx";
+import { Icon } from "../icons.tsx";
 import { api } from "../lib/api.ts";
 import type { Model } from "../lib/types.ts";
 import { useStudio } from "../state.ts";
@@ -24,33 +25,36 @@ export function Models() {
 
   return (
     <>
-      <Field label="Search by name, class or runtime">{(id) => <input id={id} type="search" value={query} onChange={(e) => setQuery(e.target.value)} />}</Field>
+      <PageHeader title="Models" about="Load local weights and inspect what is running.">
+        <input className="search" type="search" aria-label="Search by name, class or runtime" placeholder="Search by name, class or runtime" value={query} onChange={(e) => setQuery(e.target.value)} />
+      </PageHeader>
       {overview?.tools && (
         <Panel title="Load local weights">
           <form className="bar" onSubmit={(e) => { e.preventDefault(); load(); }}>
             <input aria-label="Model file inside the workspace" placeholder="runs/…/weights/best.pt" value={path} onChange={(e) => setPath(e.target.value)} required />
             <button className="primary" disabled={busy}>{busy ? "Loading…" : "Load"}</button>
           </form>
+          <small>Files must be inside the workspace folder.</small>
           {error && <ErrorPanel message={error} />}
         </Panel>
       )}
       <Panel title="Loaded models">
         {loaded.length === 0 ? <Empty>{models.length ? "No match." : "No model is loaded. Load a .pt, .ckpt or .onnx file."}</Empty> : (
-          <div className="cards">{loaded.map((m) => (
+          <div className="model-list">{loaded.map((m) => (
             <article key={m.id} className="card">
-              <h3>{m.id}</h3>
-              <dl>
-                <dt>Architecture</dt><dd>{m.architecture}</dd>
-                <dt>Classes ({m.names.length})</dt><dd>{m.names.join(", ")}</dd>
-                <dt>Parameters</dt><dd>{m.parameters?.toLocaleString() ?? "unavailable"}</dd>
-                <dt>File</dt><dd>{m.file} · {(m.file_bytes / 1e6).toFixed(2)} MB</dd>
-                <dt>SHA-256</dt><dd className="mono">{m.sha256}</dd>
-                <dt>Input</dt><dd>{m.input_shape.join("×")}</dd>
-                <dt>Licence / model card</dt><dd>not recorded in the file</dd>
+              <div className="panel-head"><h3>{m.id}</h3><span className="badge succeeded"><Icon name="check" size={13} />Loaded</span></div>
+              <dl className="facts">
+                <div><dt>Architecture</dt><dd className="mono">{m.architecture}</dd></div>
+                <div><dt>Classes ({m.names.length})</dt><dd>{m.names.join(", ")}</dd></div>
+                <div><dt>Parameters</dt><dd className="mono">{m.parameters?.toLocaleString() ?? "unavailable"}</dd></div>
+                <div><dt>Input</dt><dd className="mono">{m.input_shape.join("×")}</dd></div>
+                <div className="wide"><dt>File</dt><dd className="mono">{m.file} · {(m.file_bytes / 1e6).toFixed(2)} MB</dd></div>
+                <div className="wide"><dt>SHA-256</dt><dd className="mono">{m.sha256} <button type="button" className="icon-button small" aria-label="Copy SHA-256" onClick={() => navigator.clipboard.writeText(m.sha256)}><Icon name="copy" size={14} /></button></dd></div>
+                <div className="wide"><dt>Licence / model card</dt><dd>not recorded in the file</dd></div>
               </dl>
               {m.warnings.map((w) => <p key={w} className="warning">! {w}</p>)}
               <div className="bar">
-                <button type="button" onClick={() => { setModelId(m.id); navigate("/detect"); }}>Use for detection</button>
+                <button type="button" className="primary" onClick={() => { setModelId(m.id); navigate("/detect"); }}>Use for detection</button>
                 {overview?.tools && <button type="button" onClick={() => setRemove(m)}>Unload</button>}
               </div>
             </article>
