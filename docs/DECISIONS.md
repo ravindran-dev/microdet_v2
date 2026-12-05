@@ -21,6 +21,22 @@
     and a crash cannot take the interface down. One job runs at a time; job history lasts until the server stops.
 11. **Studio file tools are confined to one workspace folder and exist only on loopback.** Remote mode offers
     inference only.
-12. **No browser-local inference.** Studio reports it as not implemented.
+12. **Browser-local inference uses an exported ONNX file chosen by the user.** The server does not convert
+    models for the browser. ONNX Runtime Web runs in a Web Worker, WebGPU first, then WebAssembly with one
+    thread (threads would need cross-origin isolation headers and a separate worker script). The page's
+    Content-Security-Policy allows `'wasm-unsafe-eval'` (WebAssembly compilation only; `eval` stays blocked).
+    The 28.7 MB runtime ships inside the Python package so Studio still makes no external requests. The
+    chosen model file is kept in the browser's Cache Storage until "Forget" is pressed; media never is.
 13. **Browser video is a sampled preview** (frames sent one at a time); full annotated video is a server job.
 14. **Cancelled training resumes from the last finished epoch**, not mid-epoch.
+15. **INT8 quantises convolutions only.** Box decoding (DFL softmax and pixel distances) stays in float,
+    because 8-bit box coordinates would cost several pixels. Calibration uses train images only; the accept or
+    reject decision uses val; test is reported but never used to decide. Rejected exports are deleted and their
+    manifest records why.
+16. **Reduced-precision random-input parity is informational for INT8.** Random input lies outside the
+    calibration range, so dataset accuracy is the gate. FP16 must also pass a relaxed parity check (2 px, 0.02).
+17. **Error analysis follows one operating point** (confidence 0.25, IoU 0.5) and the greedy matching of the
+    threshold metrics, so its counts add up to their TP/FP/FN. Calibration is reported as detection precision
+    per score bin, not as class-probability calibration.
+18. **Docker binds 0.0.0.0 inside the container**, so the existing rule applies: the server refuses to start
+    without `MICRODET_API_TOKEN`, and compose publishes the port on 127.0.0.1 only.

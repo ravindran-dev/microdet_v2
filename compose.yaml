@@ -1,0 +1,52 @@
+# Local deployment of the MicroDet inference server.
+#   mkdir -p models && cp runs/.../best.pt models/
+#   MICRODET_API_TOKEN=$(openssl rand -hex 24) docker compose up --build
+# The port is published on 127.0.0.1 only. Requests need: Authorization: Bearer $MICRODET_API_TOKEN
+services:
+  studio:
+    build: .
+    image: microdet:dev
+    command: ["studio", "--host=0.0.0.0", "--port=8000", "--model=/models/best.pt"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      MICRODET_API_TOKEN: ${MICRODET_API_TOKEN:?set MICRODET_API_TOKEN to a long random value}
+    volumes:
+      - ./models:/models:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # Optional NVIDIA GPU variant: docker compose --profile gpu up --build studio-gpu
+  studio-gpu:
+    profiles: ["gpu"]
+    build:
+      context: .
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cu128
+    image: microdet:gpu
+    command: ["studio", "--host=0.0.0.0", "--port=8000", "--model=/models/best.pt", "--device=cuda"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      MICRODET_API_TOKEN: ${MICRODET_API_TOKEN:?set MICRODET_API_TOKEN to a long random value}
+    volumes:
+      - ./models:/models:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

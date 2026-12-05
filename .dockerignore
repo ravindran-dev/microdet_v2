@@ -1,0 +1,8 @@
+# Keep data, weights, results, local tooling and private documents out of the build context.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src/microdet/**
+**/__pycache__
+**/*.pyc

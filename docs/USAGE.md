@@ -19,11 +19,26 @@ Both `--key value` and `key=value` work.
     microdet predict model=best.pt source=image.jpg                # also folders and videos
     microdet predict model=best.pt source=0                        # webcam, Ctrl+C to stop
     microdet export model=best.pt format=onnx
+    microdet export model=best.pt precision=fp16 data=data.yaml          # checked on val
+    microdet export model=best.pt precision=int8 data=data.yaml          # calibrated on train, checked on val
+    microdet val model=best.onnx data=data.yaml split=test               # evaluate an exported file
     microdet benchmark model=best.pt device=cpu
     microdet studio model=best.pt
     microdet migrate source=old.ckpt
 
-`--json` prints only JSON on stdout; progress goes to stderr.
+`--json` prints only JSON on stdout; progress goes to stderr. `--verbose` adds diagnostics on stderr,
+`--no-color` (or `NO_COLOR`, `TERM=dumb`, or a pipe) keeps output plain.
+
+`val output=report.json` also writes an `errors` section: confusion matrix (with a background row and column),
+false positives by cause (background, localization, duplicate, classification), missed objects by cause
+(low confidence, localization, classification, missed), calibration bins with expected calibration error, and
+the images with the most errors.
+
+FP16/INT8 exports are removed if val mAP50-95 drops by more than `max-drop` (default 0.02); the manifest
+next to the file records the measurement either way.
+
+Shell completion: `microdet completion bash > ~/.local/share/bash-completion/completions/microdet`, or for zsh
+add `source <(microdet completion zsh)` to `~/.zshrc`; `fish` and `powershell` are also available.
 Exit codes: 0 ok, 2 usage/config, 3 missing input/model, 4 runtime, 5 validation, 130 interrupted.
 
 ## Python
@@ -74,5 +89,18 @@ checksummed, atomic and cached (`MICRODET_CACHE` overrides the location).
 Serves http://127.0.0.1:8000. Image, video preview and camera detection work from files and devices in the
 browser. Model loading, datasets, training, validation, benchmarks and export act only on files inside
 `workspace`. API docs are at `/api/docs` (its viewer loads from a CDN). Binding another host requires
-`MICRODET_API_TOKEN`, enables inference only, and needs TLS in front of it. Frontend development:
+`MICRODET_API_TOKEN`, enables inference only, and needs TLS in front of it.
+
+**Running detection in the browser.** In Detect (image, video preview or camera), choose "This browser" and
+select an `.onnx` file from `microdet export`, plus its `.json` manifest to verify the checksum. ONNX Runtime
+Web runs it with WebGPU, or WebAssembly where WebGPU is unavailable; the top bar shows which. Images and frames
+stay on the device. The model file is cached in the browser until you press "Forget cached model".
+
+**Docker** (not yet built and tested):
+
+    mkdir -p models && cp runs/x/weights/best.pt models/
+    MICRODET_API_TOKEN=$(openssl rand -hex 24) docker compose up --build
+
+The port is published on 127.0.0.1:8000 only; requests need `Authorization: Bearer <token>`. A GPU variant:
+`docker compose --profile gpu up --build studio-gpu`. Frontend development:
 [studio/frontend/README.md](../studio/frontend/README.md).

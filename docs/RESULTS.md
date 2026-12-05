@@ -26,6 +26,22 @@ At confidence >= 0.25 and IoU 0.5 (threshold metrics, not AP):
 | val | 0.673 | 0.912 | 0.774 | 556 | 270 | 54 |
 | test | 0.712 | 0.883 | 0.788 | 624 | 252 | 83 |
 
+### Where the errors come from (test split)
+
+From `microdet val ... split=test output=report.json` (`errors` section), at confidence 0.25 and IoU 0.5:
+
+| false positives (252) | count | missed people (83) | count |
+|-----------------------|-------|--------------------|-------|
+| background (overlaps no person) | 125 | found, but scored below 0.25 | 43 |
+| box poorly placed (0.1 <= IoU < 0.5) | 112 | box poorly placed | 34 |
+| duplicate of a found person | 15 | nothing near them | 6 |
+
+With one class there is no class confusion. Calibration (score against how often a box is correct): boxes
+scored 0.6-0.9 are correct more often than their score says (0.65 -> 88 %, 0.75 -> 94 %, 0.84 -> 98 %), boxes
+scored 0.2-0.5 less often (0.25 -> 11 %, 0.34 -> 15 %, 0.46 -> 36 %). Expected calibration error is 0.036 over
+all 20,300 boxes kept for evaluation (dominated by near-zero scores) and 0.153 for boxes at or above 0.25.
+The report also lists the images with the most errors (worst: 20 errors).
+
 The legacy checkpoint scored 0.0054 % precision and 0.148 % recall on its own training images (AUDIT.md). The
 splits and metric code differ, so this is not a like-for-like comparison.
 
@@ -55,6 +71,31 @@ FP16 saved memory and was not faster here. Preprocessing (about 10 ms p50) domin
 | ONNX (FP32, decode included, NMS excluded) | 7.00 MB, SHA-256 `e18356bfb9f17fba7d4d43c8058788f92bf04132c8fa6b0ea0c0b0f6840820d9` |
 | ONNX parity with PyTorch (random input) | box error 0.0003 px, score error 2.9e-7 |
 
+### Reduced precision
+
+`microdet export model=best.pt precision=<p> data=configs/datasets/drone_person.yaml`. INT8: static QDQ,
+convolutions only, calibrated on 100 train images. Accepted only if val mAP50-95 drops by at most 0.02.
+Latency: ONNX Runtime 1.32 on the CPU above, 100 runs after 10 warm-up, as in the Latency section.
+
+| ONNX | size | val mAP50-95 | test mAP50-95 | test mAP50 | CPU forward p50 / p95 ms | CPU end to end p50 ms |
+|------|------|--------------|---------------|------------|--------------------------|-----------------------|
+| FP32 | 7.00 MB | 0.510 | 0.483 | 0.872 | 36.7 / 54.7 | 53.3 |
+| FP16 | 3.84 MB | 0.509 | 0.483 | 0.872 | 198.4 / 223.1 | 220.5 |
+| INT8 | 2.65 MB | 0.495 | 0.470 | 0.864 | 45.3 / 67.2 | 67.3 |
+
+Neither reduced model was faster on this CPU. ONNX Runtime's CPU provider has few FP16 kernels, and INT8 on this
+laptop CPU did not beat FP32. They are smaller: FP16 is meant for GPU runtimes, INT8 for size-constrained
+deployment. GPU and edge-device latency for them has not been measured.
+
+### Browser (ONNX Runtime Web)
+
+Same FP32 ONNX file and test image in Chrome, one run after warm-up. These are single runs, not a benchmark.
+
+| backend | forward ms | start-up | agreement with the server (7 detections) |
+|---------|------------|----------|-------------------------------------------|
+| WebGPU (RTX 4050) | 33 | 2.3 s + 0.9 s warm-up | scores within 0.000001, boxes identical |
+| WebAssembly, 1 thread | 157 | | identical |
+
 ## Specification targets
 
 | target | result |
@@ -67,5 +108,5 @@ FP16 saved memory and was not faster here. Preprocessing (about 10 ms p50) domin
 
 ## Not measured
 
-Baseline detectors, FLOPs/MACs, peak RAM, cold start, confusion matrix, calibration, robustness conditions,
-external datasets, quantisation.
+Baseline detectors, FLOPs/MACs, peak RAM, robustness conditions, external datasets, reduced-precision latency
+on GPU or edge hardware, a browser benchmark over many runs.

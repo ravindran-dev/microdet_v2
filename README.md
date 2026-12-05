@@ -36,6 +36,7 @@ No weights can be downloaded, so train on your own COCO-format data first
     microdet val model=runs/first/weights/best.pt data=data.yaml split=test
     microdet predict model=runs/first/weights/best.pt source=image.jpg
     microdet export model=runs/first/weights/best.pt format=onnx
+    microdet export model=runs/first/weights/best.pt precision=int8 data=data.yaml   # smaller, accuracy-checked
 
 ## Python
 
@@ -52,7 +53,8 @@ results[0].save("output.jpg")
 * **CLI**: scriptable; `--json` keeps stdout machine readable.
 * **Terminal UI**: `microdet tui`, keyboard first, with cancellable jobs.
 * **Studio**: `microdet studio model=best.pt`, then open http://127.0.0.1:8000. Image, video and camera
-  detection, model and dataset browsing, training, validation, benchmarks and export.
+  detection, model and dataset browsing, training, validation, benchmarks and export. Detection can also run
+  in the browser itself (choose "This browser" and an exported `.onnx` file): images are not uploaded.
 
 All commands, keys and options: [docs/USAGE.md](docs/USAGE.md).
 
@@ -71,6 +73,7 @@ ShuffleNetV2 backbone, GhostPAN neck, distribution-focal regression head, task-a
 ## Troubleshooting
 
 * `microdet doctor` reports missing optional packages and GPU visibility.
+* Shell completion: `microdet completion bash|zsh|fish|powershell` (instructions at the top of the output).
 * Out of GPU memory: lower `batch`, or use `accumulate`.
 * Camera in Studio needs `localhost` or HTTPS and browser permission.
 * Old `microdet.toml` and `python -m src...` commands were removed. `microdet migrate` converts old
