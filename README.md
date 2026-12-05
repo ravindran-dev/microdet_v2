@@ -1,277 +1,95 @@
-# MicroDet – Lightweight Drone-Based Object Detection
+# MicroDet
 
-A lightweight, anchor-free object detection system built using MicroDet, optimized for aerial / drone imagery.
-This project focuses on efficient person detection with minimal computational overhead, making it suitable for edge devices and UAV applications.
+A small anchor-free object detector with its own PyTorch implementation, a command line, a Python SDK, a
+terminal UI and a local web Studio. Version 2.0.0.dev0: unreleased, not on PyPI.
 
----
+![MicroDet Studio models page](docs/screenshots/models.png)
 
-## Executive Summary
+## Status
 
-MicroDet delivers efficient, anchor-free person detection for drone imagery with a practical train-validate-infer pipeline.
-The repository is designed for experimentation speed, stable training behavior, and deployment-friendly inference.
+| | |
+|---|---|
+| Trained model | MicroDet-N, person class, one small drone dataset |
+| Held-out test | mAP50-95 0.483, mAP50 0.872 on 203 images ([details](docs/RESULTS.md)) |
+| Size | 1.57 M parameters, 6.5 MB |
+| Published weights | none: the bundled images have no established licence |
+| Compared with other detectors | not yet |
 
-| Focus Area | Value |
-| --- | --- |
-| Detection Strategy | Anchor-free regression with DFL |
-| Deployment Goal | Lightweight edge/UAV compatibility |
-| Data Standard | COCO-style annotations |
-| Training Stability | AMP + EMA + configurable assigner/loss |
+The earlier 0.1 code did not produce a working detector; [docs/AUDIT.md](docs/AUDIT.md) records why. What is
+finished and what is not: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
-## Quick Navigation
+## Install
 
-- [Features](#features)
-- [Project Structure](#project-structure)
-- [Model Overview](#model-overview)
-- [Dataset](#dataset)
-- [Training](#training)
-- [Evaluation](#evaluation)
-- [Inference](#inference)
-- [Configuration Highlights](#configuration-highlights)
-- [Tech Stack](#tech-stack)
-- [Applications](#applications)
-- [Future Work](#future-work)
-- [Author - Ravindran S](#--author---ravindran-s)
+Python 3.12 or newer, from a checkout:
 
-## Quick Start Workflow
+    python -m venv .venv && . .venv/bin/activate
+    pip install -e ".[train,onnx,web,tui]"
+    microdet doctor
 
-### 1) Install dependencies
+## Quick start
 
-```zsh
-python -m pip install -r requirements.txt
+No weights can be downloaded, so train on your own COCO-format data first
+([dataset file format](configs/datasets/drone_person.yaml)):
+
+    microdet dataset validate data=data.yaml
+    microdet train data=data.yaml model=microdet-n epochs=100 output=runs/first
+    microdet val model=runs/first/weights/best.pt data=data.yaml split=test
+    microdet predict model=runs/first/weights/best.pt source=image.jpg
+    microdet export model=runs/first/weights/best.pt format=onnx
+
+## Python
+
+```python
+from microdet import MicroDet
+
+model = MicroDet("runs/first/weights/best.pt")
+results = model.predict("image.jpg", conf=0.25)
+results[0].save("output.jpg")
 ```
 
-### 2) Configure experiment
+## Interfaces
 
-Update `microdet.toml` for dataset paths, optimizer settings, assigner radius, and loss options.
+* **CLI**: scriptable; `--json` keeps stdout machine readable.
+* **Terminal UI**: `microdet tui`, keyboard first, with cancellable jobs.
+* **Studio**: `microdet studio model=best.pt`, then open http://127.0.0.1:8000. Image, video and camera
+  detection, model and dataset browsing, training, validation, benchmarks and export.
 
-### 3) Train and validate
+All commands, keys and options: [docs/USAGE.md](docs/USAGE.md).
 
-Use the training commands in the Training section to start from scratch or resume from a checkpoint.
+## Models
 
-### 4) Run inference
+| id | parameters (1 class) | trained here |
+|----|----------------------|--------------|
+| microdet-n | 1.57 M | yes |
+| microdet-t | 2.83 M | no |
+| microdet-s | 4.75 M | no |
+| microdet-m | 8.85 M | no |
 
-Use the inference command in the Inference section to generate visual outputs with NMS-applied detections.
+ShuffleNetV2 backbone, GhostPAN neck, distribution-focal regression head, task-aligned assignment. See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and the [model card](model_cards/microdet-n-person.md).
 
-### 5) Review outputs
+## Troubleshooting
 
-Check model checkpoints in `runs/microdet_drone/weights/` and logs in `runs/microdet_drone/logs/`.
+* `microdet doctor` reports missing optional packages and GPU visibility.
+* Out of GPU memory: lower `batch`, or use `accumulate`.
+* Camera in Studio needs `localhost` or HTTPS and browser permission.
+* Old `microdet.toml` and `python -m src...` commands were removed. `microdet migrate` converts old
+  checkpoints, but their box encoding is broken, so retrain.
 
----
+## More
 
-## Features
+[Results](docs/RESULTS.md) · [Verification](docs/VERIFICATION.md) · [Decisions](docs/DECISIONS.md) ·
+[Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) ·
+[Changelog](CHANGELOG.md)
 
-- Lightweight MicroDet architecture
+## Responsible use
 
-- Anchor-free detection (DFL-based regression)
+Person detection here is an object category only. Do not use MicroDet for identification, tracking people,
+targeting, weapons, autonomous pursuit or automated enforcement. Detections can be missed or wrong.
 
-- COCO-format dataset support
+## Licence
 
-- Mixed-precision (AMP) training
-
-- EMA (Exponential Moving Average) weights
-
-- End-to-end pipeline: Train → Validate → Infer
-
-- Bounding box visualization with NMS
-
-- Config-driven (.toml) model & training setup
-
-## Project Structure
-```yaml
-microdet/
-├── tmp/
-│   ├── model/
-│   │   ├── backbone/
-│   │   ├── neck/
-│   │   ├── detect/
-│   │   ├── loss/
-│   │   └── model_wrapper.py
-│   ├── train/
-│   │   ├── train.py
-│   │   └── validate.py
-│   ├── infer/
-│   │   ├── run_infer.py
-│   │   └── image.png
-│   └── data/
-│       ├── coco_dataset.py
-│       └── collate.py
-├── runs/
-│   └── microdet_drone/
-│       ├── weights/
-│       │   ├── last.ckpt
-│       │   └── best.ckpt
-│       └── logs/
-├── microdet.toml
-├── requirements.txt
-└── README.md
-```
-## Model Overview
-
-MicroDet is a one-stage, anchor-free detector designed for speed and efficiency.
-
-### Architecture
-
-- Backbone: Lightweight CNN for feature extraction
-
-- Neck: Multi-scale feature aggregation
-
-- Head:
-
-  - Classification branch (Quality Focal Loss)
-
-  - Regression branch (Distribution Focal Loss – DFL)
-
-### Feature Map Strides
-```csharp
-[8, 16, 32]
-```
-## Loss Functions
-| Loss Type                   | Purpose                    |
-|----------------------------|----------------------------|
-| Quality Focal Loss (QFL)   | Classification confidence  |
-| Distribution Focal Loss (DFL) | Bounding box regression |
-| GIoU Loss                  | Box overlap accuracy       |
-
-### Configured in microdet.toml:
-```toml
-[model.head.loss]
-config = [2.0, 0.25, 1.0, 7, "giou"]
-```
-## Dataset
-
-- COCO-style annotation format
-
-- Single class: person
-
-- Input resolution: 640×640
-
-- Supports training & validation splits
-
-### Example:
-```toml
-[data.train]
-config = [
-  "tmp/data/dataset/images",
-  "tmp/data/dataset/result.json",
-  [640, 640],
-  true,
-  {}
-]
-```
-## Training
-### Train from scratch
-```zsh
-python -m src.train.train \
-  --config microdet.toml \
-  --device cuda
-```
-### Resume training
-```zsh
-python -m src.train.train \
-  --config microdet.toml \
-  --device cuda \
-  --resume runs/microdet_drone/weights/last.ckpt
-```
-## Evaluation
-
-- Validation runs every val_interval epochs
-
-- Metrics:
-
-  - mAP
-  
-  - Confidence stability
-  
-  - Qualitative bounding box accuracy
-
-## Inference
-
-### Run inference on a test image:
-```zsh
-python tmp/infer/run_infer.py
-```
-### Output
-
-- Bounding boxes drawn on original image
-
-- Non-Maximum Suppression (NMS) applied
-
-### Output saved to:
-```zsh
-tmp/infer/output.png
-```
-## Sample Output
-
-✔ Detected persons from aerial view
-✔ Bounding boxes after NMS
-✔ Scaled correctly to original image resolution
-
-Early training may show many low-confidence boxes; tuning assigner radius and confidence threshold improves results.
-
-## Configuration Highlights
-### Assigner (Important)
-```toml
-[model.head.assigner_cfg]
-config = ["CenterAssigner", {
-  "8"  = 5.0,
-  "16" = 5.0,
-  "32" = 5.0
-}]
-```
-### Optimizer
-```toml
-[schedule.optimizer]
-config = ["adamw", 0.0005, 0.05, true, true]
-```
-## Known Challenges
-
-- Low confidence during early epochs
-
-- Over-detection without NMS
-
-- DFL decoding tensor contiguity issues
-
-- Correct stride handling during inference
-
-✔ All addressed through architectural tuning and post-processing.
-
-## Tech Stack
-
-- Language: Python
-
-- Framework: PyTorch
-
-- Vision: OpenCV
-
-- Model: MicroDet
-
-- Data Format: COCO
-
-- Hardware: CUDA GPU
-
-## Applications
-
-- Drone surveillance
-
-- Crowd monitoring
-
-- Search & rescue
-
-- Smart city analytics
-
-- Edge AI deployments
-
-## Future Work
-
-- Multi-class detection
-
-- Video inference & tracking
-
-- Model quantization
-
-- Edge deployment (Jetson / TPU)
-
-- Knowledge distillation
+Code: GPL-3.0-or-later ([LICENSE](LICENSE)). This does not cover the bundled images or weights trained on them.
 
 ##  Author - **Ravindran S** 
 
@@ -294,7 +112,7 @@ Hi! I'm **Ravindran S**, an engineering student passionate about:
 You can reach me here:
 
 ###  **Socials**
-<a href="www.linkedin.com/in/ravindran-s-982702327" target="_blank">
+<a href="https://www.linkedin.com/in/ravindran-s-982702327" target="_blank">
   <img src="https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white">
 </a>
 
