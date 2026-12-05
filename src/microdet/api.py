@@ -126,8 +126,13 @@ class MicroDet:
         from .engine.validator import validate
         from .utils import select_device
 
-        model = self._require_torch()
         config = load_data_config(data)
+        if self.onnx_path:  # exported model: evaluate the ONNX Runtime outputs themselves
+            backend = self.backend(device)
+            if len(config.names) != len(backend.names):
+                raise ConfigError(f"Model has {len(backend.names)} classes; dataset has {len(config.names)}")
+            return validate(backend, config, split, **options)
+        model = self._require_torch()
         if len(config.names) != len(self.names):
             raise ConfigError(f"Model has {len(self.names)} classes; dataset has {len(config.names)}")
         self._backend = None

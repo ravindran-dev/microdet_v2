@@ -4,6 +4,7 @@ import csv
 import functools
 import hashlib
 import http.server
+import io
 import json
 import subprocess
 import sys
@@ -138,6 +139,34 @@ def test_onnx_export_matches_pytorch(weights, image_file, tmp_path):
     assert len(batch) == 3
 
 
+def test_reduced_precision_exports_are_checked(weights, dataset, image_file, tmp_path):
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("onnxscript")
+    from microdet.errors import ConfigError, ValidationFailure
+
+    model = MicroDet(weights)
+    half = model.export(output=tmp_path / "half.onnx", precision="fp16")
+    assert half["precision"] == "fp16" and half["parity"]["passed"]
+    assert not (tmp_path / "half.fp32-reference.onnx").exists()
+    loaded = MicroDet(tmp_path / "half.onnx")
+    assert loaded.predict(image_file, device="cpu")[0].to_dict()["precision"] == "fp16"
+
+    with pytest.raises(ConfigError, match="needs data"):
+        model.export(output=tmp_path / "q.onnx", precision="int8")
+    q = model.export(output=tmp_path / "q.onnx", precision="int8", data=dataset, calib_images=4)
+    assert q["accuracy"]["passed"] and q["accuracy"]["split"] == "val"
+    assert "train split" in q["reduction"]["calibration"]
+    assert q["bytes"] < half["bytes"]
+    # The same ONNX model evaluates through `val`, so dataset-level accuracy can be compared.
+    assert MicroDet(tmp_path / "q.onnx").val(dataset, device="cpu", workers=0)["mAP50_95"] is not None
+
+    # An accuracy drop beyond the limit removes the artifact and records why.
+    with pytest.raises(ValidationFailure, match="rejected"):
+        model.export(output=tmp_path / "bad.onnx", precision="int8", data=dataset, calib_images=4, max_drop=-1)
+    assert not (tmp_path / "bad.onnx").exists()
+    assert json.loads((tmp_path / "bad.json").read_text())["rejected"] is True
+
+
 def test_registry_download_resume_and_checksum(tmp_path, monkeypatch, weights):
     served = tmp_path / "served"
     served.mkdir()
@@ -212,3 +241,42 @@ def test_server(weights, image_file):
     remote = fastapi_testclient.TestClient(create_app([str(weights)], "cpu", local=False, token="s3cret"))
     assert remote.get("/api/v1/models").status_code == 401
     assert remote.get("/api/v1/models", headers={"authorization": "Bearer s3cret"}).status_code == 200
+
+
+def test_cli_completion_scripts_and_colour_rules(capsys, monkeypatch):
+    import shutil
+    import subprocess
+
+    from microdet.cli.main import color_enabled, main
+
+    for shell in ("bash", "zsh", "fish", "powershell"):
+        assert main(["completion", shell]) == 0
+        text = capsys.readouterr().out
+        assert "predict" in text and "precision" in text
+        if shell == "bash" and shutil.which("bash"):
+            probe = (
+                text + 'COMP_WORDS=(microdet export --precision ""); COMP_CWORD=3; _microdet; echo "${COMPREPLY[@]}"\n'
+            )
+            assert subprocess.run(["bash", "-c", probe], capture_output=True, text=True).stdout.split() == [
+                "fp32",
+                "fp16",
+                "int8",
+            ]
+
+    class Tty:
+        def isatty(self):
+            return True
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    assert color_enabled(Tty()) and not color_enabled(Tty(), no_color=True)
+    assert not color_enabled(io.StringIO())  # pipes and files stay plain
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert not color_enabled(Tty())
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setenv("TERM", "dumb")
+    assert not color_enabled(Tty())
+    # Errors are plain text when captured, and verbose diagnostics go to stderr only.
+    assert main(["info", "model=missing.pt", "--verbose"]) == 3
+    captured = capsys.readouterr()
+    assert captured.out == "" and "\033[" not in captured.err and '"verbose": true' in captured.err

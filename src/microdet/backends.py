@@ -79,7 +79,7 @@ class OnnxBackend:
         self.names = info["names"]
         self.input_size = tuple(info["input_size"])
         self.dynamic_size = False
-        self.precision = "fp32"
+        self.precision = info.get("precision", "fp32")
         self.device = torch.device("cuda" if self.session.get_providers()[0].startswith("CUDA") else "cpu")
         self.warnings = []
 

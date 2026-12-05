@@ -187,3 +187,42 @@ def test_saved_checkpoints_follow_the_umask(tmp_path):
     finally:
         os.umask(previous)
     assert (tmp_path / "x.pt").stat().st_mode & 0o777 == 0o644
+
+
+def test_error_analysis_explains_every_error():
+    from microdet.evaluation import error_analysis
+
+    gt = {
+        "images": [{"id": 1, "file_name": "a.jpg"}, {"id": 2, "file_name": "b.jpg"}],
+        "categories": [{"id": 5, "name": "cat"}, {"id": 7, "name": "dog"}],
+        "annotations": [
+            {"image_id": 1, "category_id": 5, "bbox": [0, 0, 10, 10]},  # found
+            {"image_id": 1, "category_id": 5, "bbox": [100, 100, 10, 10]},  # only a low-score match
+            {"image_id": 1, "category_id": 7, "bbox": [200, 0, 10, 10]},  # predicted as cat
+            {"image_id": 2, "category_id": 7, "bbox": [0, 0, 10, 10]},  # poorly localised
+            {"image_id": 2, "category_id": 7, "bbox": [300, 300, 10, 10]},  # nothing near it
+        ],
+    }
+
+    def det(image, cid, box, score):
+        return {"image_id": image, "category_id": cid, "bbox": box, "score": score}
+
+    dets = [
+        det(1, 5, [0, 0, 10, 10], 0.9),  # TP
+        det(1, 5, [0, 0, 10, 10.5], 0.8),  # duplicate
+        det(1, 5, [100, 100, 10, 10], 0.1),  # below conf
+        det(1, 5, [200, 0, 10, 10], 0.7),  # wrong class
+        det(2, 7, [5, 0, 10, 10], 0.6),  # IoU 1/3: localization
+        det(2, 5, [500, 500, 10, 10], 0.95),  # background
+    ]
+    e = error_analysis(gt, dets, ["cat", "dog"], [5, 7], conf=0.25, iou=0.5)
+    assert e["false_positives"] == {"background": 1, "localization": 1, "duplicate": 1, "classification": 1, "both": 0}
+    assert e["false_negatives"] == {"missed": 1, "low_confidence": 1, "localization": 1, "classification": 0}
+    m = e["confusion_matrix"]["matrix"]  # rows truth (cat, dog, background), columns prediction
+    assert m == [[1, 0, 1], [1, 0, 2], [2, 1, 0]]
+    cal = e["calibration"]
+    assert cal["detections"] == 6 and sum(b["count"] for b in cal["bins"]) == 6
+    assert 0 <= cal["expected_calibration_error"] <= 1 and cal["detections_above_conf"] == 5
+    assert e["worst_images"] == [{"file": "b.jpg", "errors": 4}, {"file": "a.jpg", "errors": 3}]
+    empty = error_analysis({**gt, "annotations": []}, [], ["cat", "dog"], [5, 7])
+    assert empty["calibration"]["expected_calibration_error"] is None and empty["worst_images"] == []

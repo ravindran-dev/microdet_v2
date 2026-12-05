@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import os
 import re
 import sys
 from collections import Counter
@@ -17,14 +19,40 @@ EXIT_HELP = "exit codes: 0 ok, 2 usage/config, 3 missing input/model, 4 runtime,
 _KEY_VALUE = re.compile(r"^([A-Za-z_][\w-]*)=(.*)$", re.S)
 
 
+COLORS = {"green": "32", "red": "31", "yellow": "33", "bold": "1", "dim": "2"}
+
+
+def color_enabled(stream, no_color=False) -> bool:
+    """Colour only on a real terminal, never with --no-color, NO_COLOR or TERM=dumb."""
+    if no_color or "NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb":
+        return False
+    return hasattr(stream, "isatty") and stream.isatty()
+
+
+def paint(text, color, stream=None, no_color=False) -> str:
+    if not color_enabled(stream or sys.stdout, no_color):
+        return text
+    return f"\033[{COLORS[color]}m{text}\033[0m"
+
+
 class Output:
     def __init__(self, args):
         self.json, self.quiet = args.json, args.quiet
+        self.verbose = getattr(args, "verbose", False)
+        self.no_color = getattr(args, "no_color", False)
 
     def log(self, message):
         """Progress and diagnostics: stderr, so stdout stays machine readable."""
         if not self.quiet:
             print(message, file=sys.stderr, flush=True)
+
+    def detail(self, message):
+        """Extra diagnostics shown only with --verbose (stderr)."""
+        if self.verbose and not self.quiet:
+            print(paint(message, "dim", sys.stderr, self.no_color), file=sys.stderr, flush=True)
+
+    def color(self, text, color):
+        return paint(text, color, sys.stdout, self.no_color)
 
     def result(self, data, human=None):
         if self.json:
@@ -142,6 +170,13 @@ def cmd_predict(args, out):
         for result in stream:
             frames += 1
             if frames == 1:
+                meta = result.to_dict()
+                out.log(f"MICRODET | predict  v{__version__}")
+                out.log(
+                    f"Model: {meta['model_id']}  Runtime: {meta['backend']}  Device: {meta['device']}  "
+                    f"Precision: {meta['precision']}  Input: {'x'.join(map(str, meta['input_shape']))}"
+                )
+                out.log(f"Source: {args.source} ({kind})  Size: {result.orig_shape[1]}x{result.orig_shape[0]}")
                 for note in result.warnings:
                     out.log(f"warning: {note}")
             for d in result.detections():
@@ -200,8 +235,11 @@ def cmd_predict(args, out):
     rows += [f"{n:<20}{c:>7}   {ranges[n][0]:.2f}-{ranges[n][1]:.2f}" for n, c in counts.most_common()]
     if not counts:
         rows = ["No detections above the confidence threshold."]
-    rows.append("\nMean timing (ms): " + "  ".join(f"{k} {v:.1f}" for k, v in timing.items()))
-    rows.append(f"Processed {frames} frame(s); output in {save_dir}")
+    rows.append("\nMean timing (ms): " + " | ".join(f"{k} {v:.1f}" for k, v in timing.items()))
+    rows.append("(the first frame includes model warm-up; `microdet benchmark` measures steady-state latency)")
+    rows.append(f"Processed {frames} frame(s)")
+    rows.append(f"Saved: {saved[0] if len(saved) == 1 else save_dir}")
+    rows.append(f"Result: {out.color('success', 'green')} | exit 0")
     out.result(summary, "\n".join(rows))
 
 
@@ -269,19 +307,50 @@ def cmd_val(args, out):
         f"recall {f(t['recall'])} F1 {f(t['f1'])}  TP {t['tp']} FP {t['fp']} FN {t['fn']}"
     )
     rows += [f"class {n}: AP50-95 {f(v['AP50_95'])} AP50 {f(v['AP50'])}" for n, v in metrics["per_class"].items()]
+    e = metrics["errors"]
+    rows.append("False positives: " + ", ".join(f"{k} {v}" for k, v in e["false_positives"].items()))
+    rows.append("Missed objects:  " + ", ".join(f"{k} {v}" for k, v in e["false_negatives"].items()))
+    c = e["calibration"]
+    rows.append(
+        f"Calibration error (ECE, score vs precision): {f(c['expected_calibration_error'])} over all "
+        f"{c['detections']} boxes; {f(c['expected_calibration_error_above_conf'])} for boxes >= conf"
+    )
+    if args.output:
+        rows.append(f"Confusion matrix, calibration bins and worst images: {args.output}")
     out.result(metrics, "\n".join(rows))
 
 
 def cmd_export(args, out):
     model = _model(args)
     output = args.output or str(Path(args.model).with_suffix("." + args.format))
-    manifest = model.export(format=args.format, output=output, imgsz=args.imgsz, dynamic_batch=not args.static_batch)
-    parity = manifest["parity"]
-    out.result(
-        manifest,
-        f"Exported {output} ({manifest['bytes'] / 1e6:.2f} MB)\nParity vs PyTorch: box "
-        f"{parity['max_box_error_px']:.2g}px, score {parity['max_score_error']:.2g} -> passed",
+    if not args.output and args.precision != "fp32":
+        output = str(Path(output).with_name(f"{Path(output).stem}-{args.precision}.onnx"))
+    manifest = model.export(
+        format=args.format,
+        output=output,
+        imgsz=args.imgsz,
+        dynamic_batch=not args.static_batch,
+        precision=args.precision,
+        data=args.data,
+        calib_images=args.calib_images,
+        max_drop=args.max_drop,
+        log=out.log,
     )
+    parity = manifest["parity"]
+    verdict = {True: "passed", False: "failed", None: "informational"}[parity["passed"]]
+    lines = [
+        f"Exported {output} ({manifest['bytes'] / 1e6:.2f} MB, {manifest['precision']})",
+        f"Parity vs PyTorch (random input): box {parity['max_box_error_px']:.2g}px, "
+        f"score {parity['max_score_error']:.2g} -> {verdict}",
+    ]
+    if "accuracy" in manifest:
+        a = manifest["accuracy"]
+        lines.append(
+            f"Val mAP50-95: fp32 {a['fp32']['mAP50_95']:.4f}, {manifest['precision']} "
+            f"{a[manifest['precision']]['mAP50_95']:.4f} "
+            f"(drop {a['mAP50_95_drop']:.4f}, limit {a['max_drop']}) -> passed"
+        )
+    out.result(manifest, "\n".join(lines))
 
 
 def cmd_benchmark(args, out):
@@ -362,6 +431,8 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--json", action="store_true", help="print only JSON on stdout")
     common.add_argument("--quiet", action="store_true", help="suppress progress messages")
     common.add_argument("--debug", action="store_true", help="show tracebacks")
+    common.add_argument("--verbose", action="store_true", help="extra diagnostics on stderr")
+    common.add_argument("--no-color", action="store_true", help="never colour output (also: NO_COLOR, TERM=dumb)")
     parser = argparse.ArgumentParser("microdet", description="MicroDet object detection", epilog=EXIT_HELP)
     parser.add_argument("--version", action="version", version=f"microdet {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="command")
@@ -423,6 +494,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", default="onnx")
     p.add_argument("--imgsz", type=int)
     p.add_argument("--static-batch", action="store_true")
+    p.add_argument("--precision", default="fp32", choices=("fp32", "fp16", "int8"))
+    p.add_argument("--data", help="dataset.yaml: int8 calibration (train split) and accuracy check (val split)")
+    p.add_argument("--calib-images", type=int, default=100, help="int8 calibration images (default: 100)")
+    p.add_argument("--max-drop", type=float, default=0.02, help="largest accepted val mAP50-95 drop (default: 0.02)")
     p.add_argument("--output")
 
     p = add("benchmark", cmd_benchmark, "measure latency on this machine")
@@ -458,7 +533,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--device", default="auto")
+
+    p = add("completion", cmd_completion, "print a shell completion script")
+    p.add_argument("shell", choices=("bash", "zsh", "fish", "powershell"))
     return parser
+
+
+def cmd_completion(args, out):
+    from .completion import script
+
+    print(script(build_parser(), args.shell), end="")
 
 
 def normalize_argv(argv, parser) -> list:
@@ -496,15 +580,20 @@ def main(argv=None) -> int:
     if not args.command:
         parser.print_help()
         return 0
+    out = Output(args)
+    if args.verbose:
+        logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s", stream=sys.stderr)
+        shown = {k: v for k, v in vars(args).items() if k != "func"}
+        out.detail(f"arguments: {json.dumps(shown, default=str)}")
     try:
-        return args.func(args, Output(args)) or 0
+        return args.func(args, out) or 0
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         return 130
     except MicroDetError as exc:
         if args.debug:
             raise
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"{paint('error:', 'red', sys.stderr, args.no_color)} {exc}", file=sys.stderr)
         return exc.exit_code
     except ImportError as exc:
         print(

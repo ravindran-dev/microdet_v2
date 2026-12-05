@@ -107,8 +107,12 @@ PANELS = (
             MODEL,
             Field("output", "ONNX file", kind="path", hint="blank = next to the model"),
             Field("imgsz", "Image size", kind="int", hint="blank = model default"),
+            Field("precision", "Precision", "fp32", choices=("fp32", "fp16", "int8")),
+            Field("data", "Dataset file", kind="path", hint="needed for int8: calibration (train) + accuracy (val)"),
+            Field("max_drop", "Largest mAP50-95 drop", "0.02", kind="float"),
         ),
-        "ONNX export, accepted only if it matches PyTorch numerically.",
+        "ONNX export, accepted only if it matches PyTorch numerically. fp16/int8 are rejected if val accuracy "
+        "drops by more than the limit.",
     ),
     Panel("doctor", "Doctor", ("doctor",), (), "Environment and available runtimes."),
 )
@@ -147,6 +151,41 @@ def build_args(panel: Panel, values: dict) -> list:
 
 def _number(value, digits=4):
     return "n/a" if value is None else f"{value:.{digits}f}"
+
+
+def _error_tables(errors) -> list:
+    if not errors:
+        return []
+    cm = errors["confusion_matrix"]
+    cal = errors["calibration"]
+    return [
+        (
+            f"Confusion matrix (rows: ground truth, columns: prediction; conf {errors['conf']}, IoU {errors['iou']})",
+            ("", *cm["labels"]),
+            [(label, *(str(v) for v in row)) for label, row in zip(cm["labels"], cm["matrix"])],
+        ),
+        (
+            "Error causes",
+            ("kind", "cause", "count"),
+            [("false positive", k, str(v)) for k, v in errors["false_positives"].items()]
+            + [("missed object", k, str(v)) for k, v in errors["false_negatives"].items()],
+        ),
+        (
+            f"Calibration (ECE {_number(cal['expected_calibration_error'])} all boxes, "
+            f"{_number(cal['expected_calibration_error_above_conf'])} at or above conf)",
+            ("score range", "detections", "mean score", "precision"),
+            [
+                (
+                    f"{b['range'][0]:.1f}-{b['range'][1]:.1f}",
+                    str(b["count"]),
+                    _number(b["mean_score"]),
+                    _number(b["precision"]),
+                )
+                for b in cal["bins"]
+                if b["count"]
+            ],
+        ),
+    ]
 
 
 def tables(panel_key: str, result) -> list:
@@ -193,6 +232,7 @@ def tables(panel_key: str, result) -> list:
                 ("class", "AP50-95", "AP50"),
                 [(n, _number(v["AP50_95"]), _number(v["AP50"])) for n, v in result["per_class"].items()],
             ),
+            *_error_tables(result.get("errors")),
         ]
     if panel_key == "benchmark":
         return [
@@ -211,6 +251,28 @@ def tables(panel_key: str, result) -> list:
                 ],
             ),
         ]
+    if panel_key == "export" and "parity" in result:
+        rows = [
+            ("file", str(result["file"])),
+            ("precision", result["precision"]),
+            ("size (MB)", f"{result['bytes'] / 1e6:.2f}" if result.get("bytes") else "removed"),
+            ("sha256", str(result.get("sha256"))),
+            ("parity max box error (px)", f"{result['parity']['max_box_error_px']:.3g}"),
+            ("parity max score error", f"{result['parity']['max_score_error']:.3g}"),
+            ("parity", {True: "passed", False: "failed", None: "informational"}[result["parity"]["passed"]]),
+        ]
+        out = [("Export", ("item", "value"), rows)]
+        if "accuracy" in result:
+            a = result["accuracy"]
+            out.append(
+                (
+                    f"Accuracy on {a['split']} (limit: drop <= {a['max_drop']})",
+                    ("model", "mAP50-95", "mAP50"),
+                    [(k, _number(a[k]["mAP50_95"]), _number(a[k]["mAP50"])) for k in a if isinstance(a[k], dict)]
+                    + [("drop", _number(a["mAP50_95_drop"]), "")],
+                )
+            )
+        return out
     if panel_key == "models" and "models" in result:
         return [
             (
