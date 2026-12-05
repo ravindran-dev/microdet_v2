@@ -1,5 +1,7 @@
 """Regression tests for the MicroDet 0.1 correctness defects."""
 
+import os
+
 import pytest
 import torch
 
@@ -175,3 +177,13 @@ def test_checkpoint_loading_is_strict_and_safe(tmp_path, weights):
 def test_unknown_config_keys_are_rejected():
     with pytest.raises(ConfigError, match="Unknown model config"):
         ModelConfig.from_dict({"exec": "rm -rf"})
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_saved_checkpoints_follow_the_umask(tmp_path):
+    previous = os.umask(0o022)
+    try:
+        checkpoint.atomic_save({"a": 1}, tmp_path / "x.pt")
+    finally:
+        os.umask(previous)
+    assert (tmp_path / "x.pt").stat().st_mode & 0o777 == 0o644
