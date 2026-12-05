@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from .panels import BY_KEY
+from ..forms import BY_KEY
 
 
 def settings_path() -> Path:

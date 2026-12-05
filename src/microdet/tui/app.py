@@ -1,5 +1,8 @@
 """``microdet tui``: keyboard-first workspace over the CLI."""
 
+import json
+from importlib.resources import files
+
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -22,38 +25,34 @@ from textual.widgets import (
 )
 
 from ..errors import ConfigError
+from ..forms import BY_KEY, PANELS, build_args, tables
 from ..jobs import FINISHED, SUCCEEDED, Job, command_line
 from ..registry import cache_dir
 from . import settings
-from .panels import BY_KEY, PANELS, build_args, tables
 
-# Same design tokens as Studio.
-DARK = Theme(
-    name="microdet",
-    primary="#2DD4BF",
-    accent="#2DD4BF",
-    background="#0B1220",
-    surface="#121D2F",
-    panel="#121D2F",
-    foreground="#E7EDF5",
-    success="#4ADE80",
-    warning="#FBBF24",
-    error="#F87171",
-    dark=True,
-)
-LIGHT = Theme(
-    name="microdet-light",
-    primary="#087C73",
-    accent="#087C73",
-    background="#F6F8FB",
-    surface="#FFFFFF",
-    panel="#FFFFFF",
-    foreground="#142338",
-    success="#16743A",
-    warning="#805000",
-    error="#B42318",
-    dark=False,
-)
+TOKENS = json.loads(files("microdet").joinpath("tokens.json").read_text(encoding="utf-8"))
+
+
+def _theme(name, mode):
+    t = TOKENS[mode]
+    return Theme(
+        name=name,
+        primary=t["accent"],
+        accent=t["accent"],
+        background=t["canvas"],
+        surface=t["surface"],
+        panel=t["surface"],
+        foreground=t["text"],
+        success=t["success"],
+        warning=t["warning"],
+        error=t["error"],
+        dark=mode == "dark",
+    )
+
+
+# The same design tokens as Studio.
+DARK = _theme("microdet", "dark")
+LIGHT = _theme("microdet-light", "light")
 
 STATUS = {
     "idle": "· ready",

@@ -6,8 +6,8 @@ import pytest
 
 from microdet.cli.main import main
 from microdet.errors import ConfigError
+from microdet.forms import BY_KEY, build_args
 from microdet.jobs import CANCELLED, FAILED, INTERRUPTED, SUCCEEDED, Job
-from microdet.tui.panels import BY_KEY, build_args
 
 
 def test_forms_become_cli_arguments():

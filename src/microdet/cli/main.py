@@ -354,7 +354,7 @@ def cmd_tui(args, out):
 def cmd_studio(args, out):
     from ..server.app import serve
 
-    serve(args.model, args.host, args.port, args.device, log=out.log)
+    serve(args.model, args.host, args.port, args.device, log=out.log, workspace=args.workspace)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -454,6 +454,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("studio", cmd_studio, "local web interface for image detection")
     p.add_argument("--model", action="append", default=[], help="weights file to serve (repeatable)")
+    p.add_argument("--workspace", default=".", help="folder that Studio tools may read and write")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--device", default="auto")

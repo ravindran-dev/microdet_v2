@@ -188,8 +188,11 @@ def test_server(weights, image_file):
 
     client = fastapi_testclient.TestClient(create_app([str(weights)], "cpu"))
     assert client.get("/health").status_code == 200 and client.get("/ready").status_code == 200
-    assert client.get("/").status_code == 200 and client.get("/static/app.js").status_code == 200
-    assert client.get("/static/..%2Fapp.py").status_code == 404
+    page = client.get("/")
+    assert page.status_code == 200 and client.get("/detect").status_code == 200
+    script = page.text.split('src="')[1].split('"')[0]
+    assert client.get(script).status_code == 200
+    assert client.get("/assets/..%2Fapp.py").status_code == 404 and client.get("/nope").status_code == 404
     assert client.get("/api/v1/models/tiny").json()["names"] == ["square", "disc"]
     files = {"file": ("a.png", image_file.read_bytes(), "image/png")}
     body = client.post("/api/v1/predict", files=files, data={"model": "tiny", "conf": "0"}).json()

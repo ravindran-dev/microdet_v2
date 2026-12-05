@@ -1,11 +1,11 @@
-"""Declarative description of each workspace: form fields -> CLI arguments -> result table.
+"""Declarative description of each tool: form fields -> CLI arguments -> result table.
 
-No Textual imports here, so it is testable without the optional dependency.
+Shared by the TUI and Studio; imports neither Textual nor FastAPI.
 """
 
 from dataclasses import dataclass
 
-from ..errors import ConfigError
+from .errors import ConfigError
 
 
 @dataclass(frozen=True)

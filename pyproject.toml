@@ -44,7 +44,7 @@ where = ["src"]
 include = ["microdet*"]
 
 [tool.setuptools.package-data]
-microdet = ["server/static/*"]
+microdet = ["tokens.json", "server/static/*", "server/static/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
